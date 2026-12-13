@@ -375,9 +375,68 @@ def squad_players(data):
     walk(data.get('athletes') or data.get('roster') or [])
     return out
 
+def player_position_group(pos):
+    p=str(pos or '').strip().lower()
+    if p in ('g','gk','goalkeeper','goal keeper','goalie','bramkarz'): return 'GK'
+    if p in ('d','df','cb','lb','rb','lwb','rwb') or 'defend' in p or 'back' in p: return 'DF'
+    if p in ('m','mf','cm','dm','am','lm','rm','cdm','cam') or 'midfield' in p: return 'MF'
+    if p in ('f','fw','st','cf','lw','rw','att') or any(k in p for k in ('forward','striker','winger','attack')): return 'FW'
+    return None
+
+def player_opponent_context(f,H,A,player_matches):
+    # Position-specific opponent allowance from pre-kickoff match summaries.
+    # Reference: other defending teams in the available H+A sample, not the league.
+    keys=('goals','assists','shots','shotsOnTarget','keyPasses')
+    observations={}
+    for m in {x['fixture']['id']:x for x in H+A}.values():
+        pm=player_matches.get(m['fixture']['id'],{})
+        for attack,defence in [('home','away'),('away','home')]:
+            attacker=str(m['teams'][attack]['id'])
+            defender=str(m['teams'][defence]['id'])
+            groups={}
+            for p in pm.get(attacker,{}).values():
+                pos=player_position_group(p.get('position'))
+                if not pos or p.get('played') is not True: continue
+                st=p.get('stats',{})
+                mins=st.get('minutes')
+                for k in keys:
+                    v=st.get(k)
+                    if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0:
+                        groups.setdefault((pos,k),[]).append((v,mins))
+            for (pos,k),vals in groups.items():
+                observations.setdefault((pos,k),[]).append((defender,vals))
+    result={}
+    for side in ('home','away'):
+        other='away' if side=='home' else 'home'
+        tid=str(f['teams'][other]['id'])
+        out={}
+        for (pos,k),rows in observations.items():
+            target=[v for d,v in rows if d==tid]
+            reference=[v for d,v in rows if d!=tid]
+            if len(target)<5 or len(reference)<5: continue
+            def measured(groups):
+                allrows=[x for group in groups for x in group]
+                minutes=[x for x in allrows if isinstance(x[1],(int,float)) and 0<x[1]<=130]
+                return allrows,minutes
+            ta,tm=measured(target); ra,rm=measured(reference)
+            if len(ta)<8 or len(ra)<8: continue
+            use90=len(tm)>=.8*len(ta) and len(rm)>=.8*len(ra)
+            if use90:
+                x=90*sum(v for v,n in tm)/sum(n for v,n in tm)
+                y=90*sum(v for v,n in rm)/sum(n for v,n in rm)
+            else:
+                x=sum(v for v,n in ta)/len(ta); y=sum(v for v,n in ra)/len(ra)
+            if y<=0: continue
+            weight=len(target)/(len(target)+15)
+            factor=max(.8,min(1.2,1+weight*(x/y-1)))
+            out.setdefault(pos,{})[k]={'factor':factor,'targetN':len(target),'referenceN':len(reference),'targetMean':x,'referenceMean':y,'unit':'per90' if use90 else 'appearance'}
+        result[side]=out
+    return result
+
 def build_player_report(league,f,H,A,player_matches):
     warnings=[]
     teams=[]
+    contexts=player_opponent_context(f,H,A,player_matches)
     target={}
     try: target=summary_players(espn(league,'summary',event=f['fixture']['id']))
     except DataError as e: warnings.append('Skład meczowy: '+str(e))
@@ -406,7 +465,7 @@ def build_player_report(league,f,H,A,player_matches):
             entry['matchRoster']=True;entry['starter']=p['starter']
         active=bool(roster or target.get(tid))
         players=sorted(catalog.values(),key=lambda x:(not x.get('matchRoster',False),not x.get('inSquad',False),-len(x['history']),x['name']))
-        teams.append({'id':tid,'name':team['name'],'side':side,'rosterAvailable':bool(roster),'matchRosterAvailable':bool(target.get(tid)),'players':players,'historyMatches':len(matches),'sourceMatches':sum(bool(player_matches.get(m['fixture']['id'],{}).get(tid)) for m in matches)})
+        teams.append({'id':tid,'name':team['name'],'side':side,'opponentContext':contexts.get(side,{}),'rosterAvailable':bool(roster),'matchRosterAvailable':bool(target.get(tid)),'players':players,'historyMatches':len(matches),'sourceMatches':sum(bool(player_matches.get(m['fixture']['id'],{}).get(tid)) for m in matches)})
     return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future}
 
 
@@ -709,6 +768,7 @@ def html():
     s=s.replace('<button data-tab="markets">Prawdopodobieństwa</button>','<button data-tab="markets">Prawdopodobieństwa</button><button data-tab="halves">Połowy / HT-FT</button>',1)
     s=s.replace('<button data-tab="settings">Ustawienia / eksport</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="settings">Ustawienia / eksport</button>',1)
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="players">Zawodnicy</button><button data-tab="scanner">Skaner dnia</button><button data-tab="archive">Archiwum meczów</button>',1)
+    s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="backtest">Skuteczność</button>',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -720,7 +780,8 @@ def html():
     s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; brak backtestingu.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
