@@ -191,7 +191,10 @@ def espn_events(league, dates):
 def day_matches(league,day):
     d=date.fromisoformat(day)
     # ESPN dates may be in a different timezone; filter by actual Warsaw kickoff.
-    events=espn_events(league,(d-timedelta(days=1)).strftime('%Y%m%d')+'-'+(d+timedelta(days=1)).strftime('%Y%m%d'))
+    events=[]
+    for offset in (-1,0,1):
+        events.extend(espn_events(league,(d+timedelta(days=offset)).strftime('%Y%m%d')))
+    events=list({m['fixture']['id']:m for m in events}.values())
     return sorted([f for f in events if fixture_info(f)['date']==day],key=lambda f:f['fixture']['timestamp'])
 
 ALIASES={
@@ -246,11 +249,12 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     end=datetime.fromtimestamp(cutoff,WARSAW).date()
     begin=end-timedelta(days=365)
     raw={}
-    for i in range(0,366,90):
-        lo=begin+timedelta(days=i); hi=min(end,lo+timedelta(days=89))
-        if lo>hi: break
-        for m in espn_events(league,lo.strftime('%Y%m%d')+'-'+hi.strftime('%Y%m%d')):
-            raw[m['fixture']['id']]=m
+    month=begin.replace(day=1)
+    while month<=end:
+        for m in espn_events(league,month.strftime('%Y%m')):
+            if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end:
+                raw[m['fixture']['id']]=m
+        month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
     # Conservative cutoff for previous results: never include games with a later kickoff.
     past=[m for m in raw.values() if finished(m) and m['fixture']['timestamp']+3*3600<=cutoff]
     if len(past)<10: raise DataError('ESPN: za mało zakończonych spotkań w historii tej ligi (minimum 10).')
@@ -523,6 +527,8 @@ def startup_probe():
         d=datetime.now(WARSAW).date().isoformat()
         found=day_matches('eng.1',d)
         print(f'ESPN smoke test: {d} Premier League fixtures={len(found)}',flush=True)
+        monthly=espn_events('eng.1',datetime.now(WARSAW).strftime('%Y%m'))
+        print(f'ESPN monthly test: events={len(monthly)}',flush=True)
     except Exception as e:
         print('ESPN smoke test: '+str(e),flush=True)
 
