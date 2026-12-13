@@ -681,8 +681,8 @@ Brakujące statystyki nie są zastępowane zerami.
 </select>
 </div>
 
-<div>
-<label>Liga (OpenFootball / ESPN)</label>
+<div id="leagueSourceWrap">
+<label>Liga</label>
 <select id="espnLeague" disabled></select>
 </div>
 
@@ -691,19 +691,17 @@ Brakujące statystyki nie są zastępowane zerami.
 <input id="apiDate" type="date">
 </div>
 
-<div>
-<label>Rozgrywki</label>
+<div id="leagueApiWrap" hidden>
+<label>Liga</label>
 <select id="apiLeague"></select>
 </div>
 
-<div>
-<label>Mecz</label>
-<select id="apiFixture"></select>
 </div>
+<div style="margin-top:12px"><label>Mecz</label><select id="apiFixture" style="width:100%"></select></div>
+<div class="actions" id="nearbyDates" style="display:none"><button id="previousDate">Poprzedni dzień z meczami</button><button id="nextDate">Następny dzień z meczami</button></div>
+<details id="historySettings" style="margin:12px 0"><summary>Ustawienia analizy (liczba meczów i miejsce)</summary></details>
 
-</div>
-
-<label>
+<label id="detailsWrap">
 <input type="checkbox" id="apiDetails"
 style="width:auto" checked>
 Pobierz szczegółowe statystyki
@@ -777,6 +775,18 @@ options(
     Object.entries(espnLeagues)
 );
 
+function clearAnalysis() {
+    M=null;
+    $('home').value=$('away').value=$('histH').value=$('histA').value='';
+    for(const id of ['summary','heat','scores','stats','marketTable','custom','mc','err','dataErr']) $(id).innerHTML='';
+    $('status').textContent='Wybierz mecz i uruchom analizę.';
+}
+function selectedFixture() {
+    clearAnalysis();
+    const f=apiFixtures.find(f=>String(f.id)===$('apiFixture').value);
+    if(f){$('home').value=f.home;$('away').value=f.away;}
+    $('apiAnalyze').disabled=!f||apiBusy;
+}
 function apiSelect() {
 
     let league = $('apiLeague').value;
@@ -788,13 +798,14 @@ function apiSelect() {
         ).map(
             f => [
                 String(f.id),
-                f.date.slice(0,10)+' | '+f.home+' – '+f.away
+                f.home+' – '+f.away
             ]
         )
     );
 
-    $('apiAnalyze').disabled =
-        !$('apiFixture').value;
+    $('apiFixture').insertBefore(new Option('Wybierz mecz…',''),$('apiFixture').firstChild);
+    $('apiFixture').value='';
+    selectedFixture();
 }
 
 function busy(on) {
@@ -809,7 +820,7 @@ function busy(on) {
         'apiFixture',
         'apiDetails',
         'provider',
-        'espnLeague'
+        'espnLeague','previousDate','nextDate'
     ]) {
         $(id).disabled = on;
     }
@@ -827,6 +838,13 @@ function busy(on) {
 function resetProvider() {
 
     apiFixtures = [];
+    clearAnalysis();
+    $('nearbyDates').style.display='none';
+    $('leagueSourceWrap').hidden=$('provider').value==='api';
+    $('leagueApiWrap').hidden=$('provider').value!=='api';
+    $('leagueSourceWrap').style.display=$('provider').value==='api'?'none':'';
+    $('leagueApiWrap').style.display=$('provider').value!=='api'?'none':'';
+    $('detailsWrap').style.display=$('provider').value==='open'?'none':'';
 
     options('apiLeague',[]);
     options('apiFixture',[]);
@@ -845,16 +863,23 @@ function resetProvider() {
         'Kliknij Pobierz mecze.';
 }
 
-$('provider').onchange = resetProvider;
-$('espnLeague').onchange = resetProvider;
-$('apiDate').onchange = resetProvider;
+function reloadFixtures(){resetProvider();loadFixtures();}
+$('provider').onchange = reloadFixtures;
+$('espnLeague').onchange = reloadFixtures;
+$('apiDate').onchange = reloadFixtures;
 $('apiLeague').onchange = apiSelect;
+$('apiFixture').onchange = selectedFixture;
+$('apiLoad').onclick = ()=>loadFixtures();
+$('previousDate').onclick = ()=>loadFixtures('previous');
+$('nextDate').onclick = ()=>loadFixtures('next');
 
-$('apiLoad').onclick = async () => {
+async function loadFixtures(direction='') {
 
     if (apiBusy) return;
 
+    clearAnalysis();
     busy(true);
+    $('nearbyDates').style.display='none';
 
     $('apiStatus').textContent =
         'Pobieranie meczów…';
@@ -871,9 +896,11 @@ $('apiLoad').onclick = async () => {
             {
                 date:$('apiDate').value,
                 provider:$('provider').value,
-                league:$('espnLeague').value
+                league:$('espnLeague').value,
+                direction
             }
         );
+        if(direction && apiFixtures.length) $('apiDate').value=apiFixtures[0].date.slice(0,10);
 
         let leagues = [
             ...new Set(
@@ -896,9 +923,10 @@ $('apiLoad').onclick = async () => {
             'Pobrano '+apiFixtures.length+' meczów. '+
             (
                 apiFixtures.length
-                ? (apiFixtures.some(f=>f.date.slice(0,10)!==$('apiDate').value) ? 'Brak spotkań w wybranym dniu w źródle. Pokazano dostępne mecze w zakresie ±7 dni; sprawdź daty.' : 'Wybierz spotkanie.')
-                : 'Brak spotkań w źródle dla tego dnia lub najbliższych dni.'
+                ? 'Wybierz spotkanie z wybranej daty.'
+                : 'Brak spotkań w bazie dla tej daty. Nie podstawiamy innych terminów.'
             );
+        $('nearbyDates').style.display=$('provider').value==='open'?'flex':'none';
 
     } catch(e) {
 
@@ -908,7 +936,7 @@ $('apiLoad').onclick = async () => {
 
         busy(false);
     }
-};
+}
 
 $('apiAnalyze').onclick = async () => {
 
@@ -926,7 +954,7 @@ $('apiAnalyze').onclick = async () => {
             {
                 provider:$('provider').value,
                 league:$('espnLeague').value,
-                date:apiFixtures.find(f=>String(f.id)===$('apiFixture').value)?.date.slice(0,10) || $('apiDate').value,
+                date:$('apiDate').value,
                 id:$('apiFixture').value,
                 nh:$('nh').value,
                 na:$('na').value,
@@ -974,8 +1002,13 @@ $('apiAnalyze').onclick = async () => {
     }
 };
 
+const settingsGrid=$('nh').parentElement.parentElement;
+$('historySettings').append(settingsGrid);
+for(const id of ['home','away']) {$(id).type='hidden';$(id).onchange=null;}
+for(const id of ['nh','na','vh','va']) $(id).onchange=()=>{selectedFixture();};
+$('calculate').style.display='none';
 resetProvider();
-$('apiLoad').click();
+loadFixtures();
 '''
 
 
@@ -1117,10 +1150,11 @@ class Handler(BaseHTTPRequestHandler):
                 if provider == 'open':
                     all_matches = open_matches(val('league'),d)
                     matches = [m for m in all_matches if m['fixture']['date']==d]
-                    if not matches:
-                        selected = date.fromisoformat(d)
-                        nearby = [m for m in all_matches if abs((date.fromisoformat(m['fixture']['date'])-selected).days)<=7]
-                        matches = sorted(nearby,key=lambda m:(abs((date.fromisoformat(m['fixture']['date'])-selected).days),m['fixture']['date']))
+                    direction=val('direction')
+                    if direction in ('previous','next'):
+                        dates=sorted({m['fixture']['date'] for m in all_matches if (m['fixture']['date']<d if direction=='previous' else m['fixture']['date']>d)})
+                        target=(dates[-1] if direction=='previous' else dates[0]) if dates else None
+                        matches=[m for m in all_matches if m['fixture']['date']==target]
                 elif provider == 'espn':
 
                     matches = espn_events(
