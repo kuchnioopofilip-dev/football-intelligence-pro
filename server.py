@@ -438,7 +438,9 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     def fetch(mid):
         try:
             data=espn(league,'summary',event=mid)
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),summary_players(data),None
+            try: players=summary_players(data)
+            except (TypeError,AttributeError,KeyError,ValueError): players={}
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,None
         except DataError as e: return mid,{},{},{},str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
         for mid,values,hp,players,error in pool.map(fetch,ids):
@@ -470,7 +472,11 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
         extra.append(item)
     league_halves=[m['halves'] for m in past if set(m.get('halves',{}))=={'home','away'}]
     league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
-    player_report=build_player_report(league,f,H,A,player_matches)
+    try:
+        player_report=build_player_report(league,f,H,A,player_matches)
+    except Exception as e:
+        print('ESPN player report: '+type(e).__name__,flush=True)
+        player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
     return {'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
@@ -856,6 +862,13 @@ def startup_probe():
         print(f'ESPN smoke test: {d} Premier League fixtures={len(found)}',flush=True)
         monthly=espn_events('eng.1',datetime.now(WARSAW).strftime('%Y%m'))
         print(f'ESPN monthly test: events={len(monthly)}',flush=True)
+        completed=sorted([m for m in monthly if finished(m)],key=lambda m:m['fixture']['timestamp'],reverse=True)
+        if completed:
+            sample=summary_players(espn('eng.1','summary',event=completed[0]['fixture']['id']))
+            count=sum(len(p) for p in sample.values())
+            stats=sum(bool(x['stats']) for p in sample.values() for x in p.values())
+            minutes=sum('minutes' in x['stats'] for p in sample.values() for x in p.values())
+            print(f'ESPN player test: roster={count}, stats={stats}, minutes={minutes}',flush=True)
     except Exception as e:
         print('ESPN smoke test: '+str(e),flush=True)
 
