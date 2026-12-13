@@ -77,6 +77,36 @@ def fixture_info(f):
     }
 
 
+def half_scores(competitor,total):
+    # ESPN linescores are goals per period, not cumulative. Require both
+    # regulation halves and verify their sum against the final score.
+    if type(total) is not int or total<0: return None
+    lines=competitor.get('linescores')
+    if not isinstance(lines,list) or len(lines)!=2: return None
+    periods={}
+    for i,item in enumerate(lines,1):
+        if not isinstance(item,dict): return None
+        try: period=int(item.get('period',i))
+        except (ValueError,TypeError): return None
+        n=numeric(item.get('value',item.get('displayValue')))
+        if period not in (1,2) or period in periods or n is None or not n.is_integer(): return None
+        periods[period]=int(n)
+    if set(periods)!={1,2} or sum(periods.values())!=total: return None
+    return [periods[1],periods[2]]
+
+def summary_halves(data,match):
+    try: c=data['header']['competitions'][0]
+    except (KeyError,IndexError,TypeError): return {}
+    if str(c.get('id'))!=str(match['fixture']['id']): return {}
+    out={}
+    for t in c.get('competitors',[]):
+        side=t.get('homeAway')
+        if side not in ('home','away'): continue
+        if str((t.get('team') or {}).get('id'))!=str(match['teams'][side]['id']): continue
+        h=half_scores(t,match['goals'][side])
+        if h is not None: out[side]=h
+    return out
+
 def espn_fixture(event, league):
 
     try:
@@ -157,7 +187,8 @@ def espn_fixture(event, league):
             'goals': {
                 'home': goal(home),
                 'away': goal(away)
-            }
+            },
+            'halves': {side: halves for side,t in [('home',home),('away',away)] if ft and (halves:=half_scores(t,goal(t))) is not None}
         }
 
     except (KeyError, IndexError, ValueError, TypeError):
@@ -206,7 +237,7 @@ ALIASES={
  'saves':'Goalkeeper Saves','possessionpct':'Ball Possession','possession':'Ball Possession',
  'totalpasses':'Total Passes','accuratepasses':'Accurate Passes','passaccuracy':'Pass Accuracy'
 }
-LABELS={'Corner Kicks':'Rzuty rożne','Yellow Cards':'Żółte kartki','Red Cards':'Czerwone kartki','Total Shots':'Strzały','Shots on Goal':'Strzały celne','expected_goals':'xG','Fouls':'Faule','Offsides':'Spalone','Goalkeeper Saves':'Obrony bramkarza','Ball Possession':'Posiadanie piłki (%)','Total Passes':'Podania','Accurate Passes':'Celne podania','Pass Accuracy':'Celność podań (%)','Goals':'Gole'}
+LABELS={'Corner Kicks':'Rzuty rożne','Yellow Cards':'Żółte kartki','Red Cards':'Czerwone kartki','Total Shots':'Strzały','Shots on Goal':'Strzały celne','expected_goals':'xG','Fouls':'Faule','Offsides':'Spalone','Goalkeeper Saves':'Obrony bramkarza','Ball Possession':'Posiadanie piłki (%)','Total Passes':'Podania','Accurate Passes':'Celne podania','Pass Accuracy':'Celność podań (%)','Goals':'Gole','Goals 1H':'Gole w I połowie','Goals 2H':'Gole w II połowie'}
 
 def espn_stats(data):
     out={}
@@ -264,13 +295,17 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     H=history(h,nh,vh); A=history(a,na,va)
     if not H or not A: raise DataError('ESPN: brak zakończonych meczów obu drużyn w wybranym zakresie.')
     stat={}; warnings=[]
-    ids=list({m['fixture']['id'] for m in H+A})
+    selected={m['fixture']['id']:m for m in H+A}
+    ids=list(selected)
+    halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
     def fetch(mid):
-        try: return mid,espn_stats(espn(league,'summary',event=mid)),None
-        except DataError as e: return mid,{},str(e)
+        try:
+            data=espn(league,'summary',event=mid)
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),None
+        except DataError as e: return mid,{},{},str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for mid,values,error in pool.map(fetch,ids):
-            stat[mid]=values
+        for mid,values,hp,error in pool.map(fetch,ids):
+            stat[mid]=values; halves[mid].update(hp)
             if error: warnings.append(error)
     def expanded(matches,team):
         result=[]
@@ -280,6 +315,10 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             vals=stat.get(m['fixture']['id'],{})
             own=dict(vals.get(team,{})); other=dict(vals.get(m['teams'][opp]['id'],{}))
             own['Goals']=m['goals'][side]; other['Goals']=m['goals'][opp]
+            hp=halves.get(m['fixture']['id'],{})
+            for k,side0 in [(own,side),(other,opp)]:
+                if side0 in hp:
+                    k['Goals 1H'],k['Goals 2H']=hp[side0]
             result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
@@ -292,7 +331,9 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
                 vals=[x[side][k] for x in rows if k in x[side]]
                 item[name+side]={'n':len(vals),'mean':sum(vals)/len(vals) if vals else None}
         extra.append(item)
-    return {'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    league_halves=[m['halves'] for m in past if set(m.get('halves',{}))=={'home','away'}]
+    league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
+    return {'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
       'leagueN':len(past),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -323,7 +364,7 @@ async function callApi(path,params){
 function clearAnalysis(){
     M=null;espnReport=null;
     $('home').value=$('away').value=$('histH').value=$('histA').value='';
-    for(const id of ['summary','heat','scores','stats','marketTable','custom','mc','err','dataErr','espnExtra']) $(id).innerHTML='';
+    for(const id of ['summary','heat','scores','stats','marketTable','custom','mc','err','dataErr','espnExtra','halfOutput']) $(id).innerHTML='';
     $('status').textContent='Wybierz mecz i uruchom analizę.';
 }
 function selectedFixture(){
@@ -365,10 +406,91 @@ $('apiAnalyze').onclick=async()=>{
         source='espn';espnReport=d;
         if(!recalc())throw Error($('err').textContent);
         renderExtra(d);
+        renderHalves(d);
         $('apiStatus').textContent='ESPN: '+d.h.length+' / '+d.a.length+' meczów; statystyki szczegółowe: '+d.covered+'/'+d.requested+'. Średnie ligowe: '+d.leagueN+' wyników. '+d.warnings.join(' ');
     }catch(e){$('apiStatus').textContent=e.message;}
     finally{busy(false);}
 };
+function renderHalves(d){
+    const target=$('halfOutput');
+    if(!M||!d){target.textContent='Najpierw przeanalizuj mecz.';return;}
+    const valid=rows=>rows.filter(r=>['Goals 1H','Goals 2H'].every(k=>Number.isFinite(r.own[k])&&Number.isFinite(r.opp[k])));
+    const h=valid(d.historyH),a=valid(d.historyA);
+    if(h.length<3||a.length<3){
+        target.innerHTML='<div class="notice">Brak wystarczających potwierdzonych wyników połów ESPN: '+h.length+' / '+a.length+' (minimum 3 na drużynę). Prognoza HT/FT nie została wyliczona.</div>';return;
+    }
+    const halfLife=get('half',0,100);
+    const weightedRows=(rows,fn)=>{let sum=0,w=0;rows.forEach((r,i)=>{const q=halfLife?2**(-i/halfLife):1;const v=fn(r);if(Number.isFinite(v)){sum+=q*v;w+=q;}});return {sum,w};};
+    const share=(r1,side1,r2,side2,leagueSide)=>{
+        let g1=0,g=0;
+        for(const [rs,side] of [[r1,side1],[r2,side2]]){
+            g1+=weightedRows(rs,r=>r[side]['Goals 1H']).sum;
+            g+=weightedRows(rs,r=>r[side]['Goals']).sum;
+        }
+        const l=d.halfLeague?.sides?.[leagueSide];
+        // Shrink only toward observed league split, if available.
+        if(d.halfLeague?.n>=20&&l?.total>0){g1+=5*l.first/l.total;g+=5;}
+        return g>0?g1/g:null;
+    };
+    const sh=share(h,'own',a,'opp','home'),sa=share(a,'own',h,'opp','away');
+    if(sh===null||sa===null){target.textContent='Za mało danych o rozkładzie bramek na połowy.';return;}
+    const l1h=M.lh*sh,l1a=M.la*sa,l2h=M.lh*(1-sh),l2a=M.la*(1-sa);
+    // State-conditioned second-half scoring ratios with conservative shrinkage.
+    function ratio(rows,side,state){
+        let sum=0,w=0,all=0,aw=0,n=0;
+        rows.forEach((r,i)=>{
+            const q=halfLife?2**(-i/halfLife):1;
+            const y=r[side]['Goals 2H'],delta=Math.sign(r[side]['Goals 1H']-r[side==='own'?'opp':'own']['Goals 1H']);
+            all+=q*y;aw+=q;
+            if(delta===state){sum+=q*y;w+=q;n++;}
+        });
+        if(n<3||aw===0||all===0)return 1;
+        const base=all/aw;
+        return Math.max(.5,Math.min(1.5,(sum+8*base)/(w+8)/base));
+    }
+    const ph=poisson(l1h),pa=poisson(l1a),p2={};
+    for(const state of [-1,0,1]){
+        const mh=l2h*Math.sqrt(ratio(h,'own',state)*ratio(a,'opp',state));
+        const ma=l2a*Math.sqrt(ratio(a,'own',-state)*ratio(h,'opp',-state));
+        p2[state]=[poisson(mh),poisson(ma)];
+    }
+    const label=(x,y)=>x>y?'1':x<y?'2':'X';
+    const htft={},ht={},ft={},htScores={},ftScores={},second={};
+    for(const x of ['1','X','2'])for(const y of ['1','X','2'])htft[x+'/'+y]=0;
+    const keys=['h1over0','h1over1','h1over2','h2over0','h2over1','h2over2','btts1','btts2','bothHome','bothAway','scoreBothHome','scoreBothAway','more2','more1','equal','comebackHome','comebackAway'];
+    const probs=Object.fromEntries(keys.map(k=>[k,0]));
+    function add(o,k,p){o[k]=(o[k]||0)+p;}
+    // Bounded support for numerical stability; omitted tail must be negligible.
+    if(Math.max(ph.length,pa.length,...Object.values(p2).flatMap(v=>v.map(p=>p.length)))>80){target.textContent='Parametry poza zakresem obliczeń HT/FT.';return;}
+    let mass=0;
+    for(let i=0;i<ph.length;i++)for(let j=0;j<pa.length;j++){
+        const w=ph[i]*pa[j],first=label(i,j),state=Math.sign(i-j),[bh,ba]=p2[state];
+        add(ht,first,w);add(htScores,i+':'+j,w);
+        for(let x=0;x<bh.length;x++)for(let y=0;y<ba.length;y++){
+            const p=w*bh[x]*ba[y];if(p<1e-18)continue;
+            mass+=p;const final=label(i+x,j+y),sec=label(x,y);
+            htft[first+'/'+final]+=p;add(ft,final,p);add(second,sec,p);add(ftScores,(i+x)+':'+(j+y),p);
+            for(let k=0;k<3;k++){if(i+j>k)probs['h1over'+k]+=p;if(x+y>k)probs['h2over'+k]+=p;}
+            if(i&&j)probs.btts1+=p;if(x&&y)probs.btts2+=p;
+            if(i>j&&x>y)probs.bothHome+=p;if(i<j&&x<y)probs.bothAway+=p;
+            if(i&&x)probs.scoreBothHome+=p;if(j&&y)probs.scoreBothAway+=p;
+            if(x+y>i+j)probs.more2+=p;else if(x+y<i+j)probs.more1+=p;else probs.equal+=p;
+            if(first==='2'&&final==='1')probs.comebackHome+=p;if(first==='1'&&final==='2')probs.comebackAway+=p;
+        }
+    }
+    if(!Number.isFinite(mass)||Math.abs(mass-1)>1e-6){target.textContent='Nie udało się znormalizować rozkładu HT/FT.';return;}
+    const top=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]);
+    const pairs=o=>top(o).map(([k,p])=>pair(esc(k),pct(p))).join('');
+    const home=esc(d.fixture.home),away=esc(d.fixture.away);
+    const firstSecond=[['1',ht['1'],second['1']],['X',ht.X,second.X],['2',ht['2'],second['2']]];
+    const cell=v=>pct(v||0);
+    const totals=[0,1,2].map(k=>'<tr><td>'+ (k+.5)+'</td><td>'+cell(probs['h1over'+k])+'</td><td>'+cell(1-probs['h1over'+k])+'</td><td>'+cell(probs['h2over'+k])+'</td><td>'+cell(1-probs['h2over'+k])+'</td></tr>').join('');
+    target.innerHTML='<div class="card"><h2>'+home+' – '+away+'</h2><p class="muted">Potwierdzone wyniki połów: '+h.length+' / '+a.length+' meczów. Model Poissona z korektą drugiej połowy zależną od wyniku HT. '+(Math.min(h.length,a.length)<10?'Mała próba — duża niepewność. ':'')+'Model nie jest jeszcze skalibrowany na backtestach.</p><div class="grid">'+metric('Oczekiwane gole I połowa',fmt(l1h)+' : '+fmt(l1a))+metric('Gole II połowa przed korektą',fmt(l2h)+' : '+fmt(l2a))+metric('Najczęstsze HT/FT',top(htft)[0][0]+' · '+pct(top(htft)[0][1]))+'</div></div>'+
+    '<div class="grid"><div class="card"><h3>HT/FT — 9 kombinacji</h3>'+pairs(htft)+'</div><div class="card"><h3>1X2 — połowy</h3><table><tr><th>Typ</th><th>I połowa</th><th>II połowa</th></tr>'+firstSecond.map(([k,p,q])=>'<tr><td>'+k+'</td><td>'+cell(p)+'</td><td>'+cell(q)+'</td></tr>').join('')+'</table><h3>1X2 — koniec według modelu połów</h3>'+pairs(ft)+'</div></div>'+
+    '<div class="card"><h3>Over/Under — gole w połowach</h3><div class="tablewrap"><table><tr><th>Linia</th><th>I over</th><th>I under</th><th>II over</th><th>II under</th></tr>'+totals+'</table></div></div>'+
+    '<div class="grid"><div class="card"><h3>Dokładny wynik do przerwy</h3>'+pairs(Object.fromEntries(top(htScores).slice(0,5)))+'</div><div class="card"><h3>Dokładny wynik końcowy (model połów)</h3>'+pairs(Object.fromEntries(top(ftScores).slice(0,5)))+'</div></div>'+
+    '<div class="card"><h3>Dodatkowe zdarzenia</h3>'+[['BTTS I połowa','btts1'],['BTTS II połowa','btts2'],[home+' wygra obie połowy','bothHome'],[away+' wygra obie połowy','bothAway'],[home+' strzeli w obu połowach','scoreBothHome'],[away+' strzeli w obu połowach','scoreBothAway'],['Więcej goli w II połowie','more2'],['Więcej goli w I połowie','more1'],['Tyle samo goli w obu połowach','equal'],['2/1 — odwrócenie wyniku','comebackHome'],['1/2 — odwrócenie wyniku','comebackAway']].map(([k,v])=>pair(k,cell(probs[v]))).join('')+'</div>';
+}
 const settingsGrid=$('nh').parentElement.parentElement;
 $('historySettings').append(settingsGrid);
 for(const id of ['home','away']){$(id).type='hidden';$(id).onchange=null;}
@@ -382,6 +504,8 @@ loadFixtures();
 def html():
     s=Path(__file__).with_name('index.html').read_text(encoding='utf-8')
     s=s.replace('<section id="analysis" class="active">','<section id="analysis" class="active">'+UI,1)
+    s=s.replace('<button data-tab="markets">Prawdopodobieństwa</button>','<button data-tab="markets">Prawdopodobieństwa</button><button data-tab="halves">Połowy / HT-FT</button>',1)
+    s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
     s=s.replace(":'DANE WŁASNE — wprowadzone ręcznie, bez zewnętrznej weryfikacji.'",":source==='espn'?'DANE ESPN — rzeczywista historia ligowa. Braki pozostają puste.':'DANE WŁASNE — wprowadzone ręcznie, bez zewnętrznej weryfikacji.'")
