@@ -104,10 +104,10 @@ function scanAddPlayers(c,d,league){
     for(const t of d.players?.teams||[])for(const p of t.players||[]){
         if(c.roster==='known'&&!p.inSquad&&!p.matchRoster)continue;
         if(c.roster==='starters'&&!(p.matchRoster&&p.starter===true))continue;
-        const pred=playerPredict(p.history||[],c.key);if(!pred)continue;
+        const pred=playerPredict(p.history||[],c.key,playerPrefs.opponent?playerContext(t,p,c.key):null);if(!pred)continue;
         const over=pred.p.reduce((s,v,i)=>s+(i>c.line?v:0),0);
         const freq=pred.empirical.filter(v=>c.direction==='over'?v>c.line:v<c.line).length/pred.n;
-        scanRows.push({fixture:d.fixture,league,player:p.name,team:t.name,position:p.position||'',roster:p.matchRoster?(p.starter===true?'Pierwszy skład':'Skład meczowy'):p.inSquad?'Kadra':'Historia – niepotwierdzony',p:c.direction==='over'?over:1-over,n:pred.n,freq,model:pred.model});
+        scanRows.push({fixture:d.fixture,league,player:p.name,team:t.name,position:p.position||'',roster:p.matchRoster?(p.starter===true?'Pierwszy skład':'Skład meczowy'):p.inSquad?'Kadra':'Historia – niepotwierdzony',p:c.direction==='over'?over:1-over,n:pred.n,freq,model:pred.model+(pred.context?' · rywal '+((pred.correction-1)*100).toFixed(0)+'%':'')});
         added++;
     }
     return added;
