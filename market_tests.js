@@ -27,7 +27,7 @@ function mtCategorical(p,actual){
  const sum=entries.reduce((s,[,v])=>s+v,0);if(!Number.isFinite(sum)||sum<=0||Math.abs(sum-1)>1e-5)return null;
  const best=entries.reduce((a,b)=>a[1]>=b[1]?a:b);
  const q=(p[actual]??0)/sum;
- return {prob:q,hit:best[0]===actual,confidence:best[1]/sum,brier:entries.reduce((s,[,v])=>s+(v/s)**2,0)-2*q+1};
+ return {prob:q,hit:best[0]===actual,confidence:best[1]/sum,brier:entries.reduce((s,[,v])=>s+(v/sum)**2,0)-2*q+1};
 }
 function mtAppend(out,model,score){
  if(!score||!Number.isFinite(score.prob)||score.prob< -1e-8||score.prob>1+1e-8||!Number.isFinite(score.brier))return;
@@ -94,7 +94,7 @@ function mtHalfTest(history,cutoff,from,key,line,min){
        const p=h.probs[key==='h1goals'?'h1over'+Math.floor(line):key==='h2goals'?'h2over'+Math.floor(line):key==='h1btts'?'btts1':'btts2'];
        pred=mtBinary(p,a);base=mtBinary(((actualCounts.true||0)+1)/(halfN+2),a);
       }
-      if(pred&&base&&Number.isFinite(pred.prob)&&Number.isFinite(base.prob)){mtAppend(out,'Poisson + stan HT',pred);mtAppend(out,'Częstość historyczna ligi',base);n++;}
+      if(pred&&base&&[pred,base].every(v=>Number.isFinite(v.prob)&&Number.isFinite(v.brier))){mtAppend(out,'Poisson + stan HT',pred);mtAppend(out,'Częstość historyczna ligi',base);n++;}
      }
     }catch(e){}
    }
@@ -189,7 +189,7 @@ async function mtRun(){
   let result,note='';
   if(['goals','btts','score'].includes(key)){
    const w=proWalk(history,d.cutoff,from),out={};let n=0;
-   for(const r of w.results){if(Math.min(r.p.detail.nH,r.p.detail.nA)<min)continue;const q=mtScoreModels(r.p,r.x,key,line);if(q&&Object.values(q).every(v=>v&&Number.isFinite(v.prob))){for(const [k,v] of Object.entries(q))mtAppend(out,k,v);n++;}}
+   for(const r of w.results){if(Math.min(r.p.detail.nH,r.p.detail.nA)<min)continue;const q=mtScoreModels(r.p,r.x,key,line);if(q&&Object.values(q).every(v=>v&&Number.isFinite(v.prob)&&Number.isFinite(v.brier))){for(const [k,v] of Object.entries(q))mtAppend(out,k,v);n++;}}
    result={out,n,eligible:history.filter(x=>x.t>=from).length};note='Poisson i Dixon-Coles na wspólnych meczach. Elo nie prognozuje liczby goli ani dokładnego wyniku.';
   }else if(!mtCounts[key]&&!key.startsWith('player:')){
    result=mtHalfTest(history,d.cutoff,from,key,line,min);note='Model połów z korektą stanu HT vs historyczna częstość ligi. Tylko potwierdzone wyniki połów ESPN.';
