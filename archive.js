@@ -1,0 +1,187 @@
+
+/* Private device-local archive; snapshots are never replaced with later probabilities. */
+const archiveDB=new Promise((resolve,reject)=>{
+    const req=indexedDB.open('football-intelligence-archive',1);
+    req.onupgradeneeded=()=>{req.result.createObjectStore('matches',{keyPath:'key'});};
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+});
+let archiveBusy=false,archiveSelected='',archiveRecords=[];
+function archiveDateShift(day,offset){
+    const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10);
+}
+function archiveToday(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+function archiveKey(league,id){return league+':'+String(id);}
+async function archiveAll(){
+    const db=await archiveDB;
+    return new Promise((resolve,reject)=>{
+        const req=db.transaction('matches','readonly').objectStore('matches').getAll();
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+}
+function archiveEligible(p,f){
+    return p&&Number.isFinite(p.at)&&Number.isFinite(f.kickoff)&&p.at<f.kickoff;
+}
+async function archiveMerge(item,snapshot=null,kind='basic'){
+    const f=item.fixture,key=archiveKey(item.leagueId,f.id),db=await archiveDB;
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction('matches','readwrite'),store=tx.objectStore('matches'),req=store.get(key);
+        req.onsuccess=()=>{
+            const old=req.result||{key,leagueId:item.leagueId};
+            const merged={...old,fixture:{...old.fixture,...f,score:f.score??old.fixture?.score??null,ht:f.ht??old.fixture?.ht??null,finished:f.finished||old.fixture?.finished||false},lastSeen:new Date().toISOString()};
+            // Preserve first genuine pre-match snapshot of each type.
+            if(archiveEligible(snapshot,f)&&!merged[kind])merged[kind]=snapshot;
+            store.put(merged);
+        };
+        tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+}
+function archiveSnapshot(d,model,halves,at,kind,params){
+    if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff)return null;
+    const o={at,kind,modelVersion:'2026-12-13-v1',params,lambdaH:model.lh,lambdaA:model.la,
+        oneXTwo:{'1':model.home,'X':model.draw,'2':model.away},btts:model.btts,
+        totals:Object.fromEntries([.5,1.5,2.5,3.5,4.5,5.5].map(k=>[k,model.prob(c=>c.i+c.j>k)])),
+        scores:model.cells.slice().sort((x,y)=>y.p-x.p).slice(0,20).map(c=>[c.i+':'+c.j,c.p]),
+        halves:halves||null,nH:model.h.length,nA:model.a.length,leagueN:d.leagueN};
+    return Number.isFinite(o.lambdaH)&&Number.isFinite(o.lambdaA)?o:null;
+}
+async function archiveSaveDetailed(d,model,halves){
+    const league=$('espnLeague').value;
+    const p=archiveSnapshot(d,model,halves,d.generatedAt,'detailed',
+        Object.fromEntries(['nh','na','vh','va','half','shrink','xw'].map(k=>[k,$(k).value])));
+    await archiveMerge({fixture:d.fixture,leagueId:league},p,'detailed');
+    if($('archive').classList.contains('active'))await archiveRender();
+}
+function archiveBasic(item,at){
+    if(!item.data)return null;
+    const d=item.data;
+    const h=parse(d.h.join('\n')),a=parse(d.a.join('\n'));
+    const params={bh:d.baseH,ba:d.baseA,w:0,half:8,s:3};
+    if(!(params.bh>0&&params.ba>0))return null;
+    const m=make(h,a,params);
+    const halves=renderHalves(d,m,8,false);
+    return archiveSnapshot(d,m,halves,at,'basic',{lastMatches:10,venue:'all',halfLife:8,shrink:3,xgWeight:0});
+}
+function archivePct(v){return Number.isFinite(v)?(100*v).toLocaleString('pl-PL',{minimumFractionDigits:1,maximumFractionDigits:2})+'%':'—';}
+function archiveActualProbability(p,f){
+    if(!f.score||!p)return null;
+    const x=poisson(p.lambdaH),y=poisson(p.lambdaA);
+    return (x[f.score[0]]??0)*(y[f.score[1]]??0);
+}
+function archiveResult(s){return s[0]>s[1]?'1':s[0]<s[1]?'2':'X';}
+function archivePreferred(r){return r.detailed||r.basic||null;}
+function archiveDetails(key){
+    archiveSelected=key;
+    const r=archiveRecords.find(x=>x.key===key),el=$('archiveDetail');
+    if(!r){el.innerHTML='';return;}
+    const f=r.fixture;
+    let html='<div class="card"><h2>'+esc(f.home)+' – '+esc(f.away)+'</h2><p class="muted">'+esc(f.date)+' '+esc(f.time)+' • '+esc(f.league)+'</p>';
+    html+=f.score?'<h3>Rzeczywisty wynik: '+esc(f.score.join(':'))+(f.ht?' (HT '+esc(f.ht.join(':'))+')':'')+'</h3>':'<p>Brak potwierdzonego wyniku końcowego ESPN.</p>';
+    if(!archivePreferred(r))html+='<p class="muted">Brak zapisanej prognozy sprzed rozpoczęcia. Nie rekonstruujemy jej po fakcie.</p>';
+    html+='</div>';
+    for(const [kind,p] of [['detailed',r.detailed],['basic',r.basic]]){
+        if(!p)continue;
+        const actual=f.score?archiveActualProbability(p,f):null;
+        const result=f.score?archiveResult(f.score):null, htft=f.score&&f.ht?archiveResult(f.ht)+'/'+result:null;
+        html+='<div class="card"><h3>'+(kind==='detailed'?'Prognoza szczegółowa — zapisana po analizie':'Prognoza automatyczna — model bramkowy')+'</h3><p class="muted">Zapis: '+esc(new Date(p.at*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}))+' • '+p.nH+' / '+p.nA+' meczów. '+(kind==='basic'?'Bez xG i szczegółowych statystyk.':'Ustawienia z chwili analizy.')+'</p>';
+        html+='<div class="grid">'+metric('Oczekiwane gole',fmt(p.lambdaH)+' : '+fmt(p.lambdaA))+(actual!==null?metric('Szansa na rzeczywisty wynik',archivePct(actual)):'')+'</div>';
+        html+='<h3>1X2</h3>'+['1','X','2'].map(k=>pair(k+(k===result?' ✓':'') ,archivePct(p.oneXTwo[k]))).join('');
+        html+=pair('BTTS – tak',archivePct(p.btts))+pair('BTTS – nie',archivePct(1-p.btts));
+        html+='<h3>Powyżej / poniżej liczby goli</h3><table><tr><th>Linia</th><th>Powyżej</th><th>Poniżej</th></tr>'+Object.entries(p.totals).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+archivePct(v)+'</td><td>'+archivePct(1-v)+'</td></tr>').join('')+'</table>';
+        html+='<h3>Dokładne wyniki — 20 najwyższych prawdopodobieństw</h3>'+p.scores.map(([k,v])=>pair(esc(k)+(f.score&&k===f.score.join(':')?' ✓':''),archivePct(v))).join('');
+        if(p.halves){
+            const h=p.halves;
+            html+='<h3>HT/FT</h3>'+Object.entries(h.htft).sort((a,b)=>b[1]-a[1]).map(([k,v])=>pair(esc(k)+(k===htft?' ✓':''),archivePct(v))).join('');
+            html+='<h3>1X2 do przerwy / druga połowa</h3><table><tr><th>Typ</th><th>I połowa</th><th>II połowa</th></tr>'+['1','X','2'].map(k=>'<tr><td>'+k+'</td><td>'+archivePct(h.ht[k])+'</td><td>'+archivePct(h.second[k])+'</td></tr>').join('')+'</table>';
+            html+='<h3>Gole w połowach</h3><table><tr><th>Linia</th><th>I over</th><th>I under</th><th>II over</th><th>II under</th></tr>'+[0,1,2].map(k=>'<tr><td>'+(k+.5)+'</td><td>'+archivePct(h.probs['h1over'+k])+'</td><td>'+archivePct(1-h.probs['h1over'+k])+'</td><td>'+archivePct(h.probs['h2over'+k])+'</td><td>'+archivePct(1-h.probs['h2over'+k])+'</td></tr>').join('')+'</table>';
+            html+=pair('BTTS I połowa',archivePct(h.probs.btts1))+pair('BTTS II połowa',archivePct(h.probs.btts2));
+            if(f.ht){const hp=poisson(h.l1h),ap=poisson(h.l1a);html+=pair('Szansa na rzeczywisty wynik HT',archivePct((hp[f.ht[0]]??0)*(ap[f.ht[1]]??0)));}
+            html+='<h3>Dokładne wyniki HT</h3>'+h.htScores.map(([k,v])=>pair(esc(k),archivePct(v))).join('');
+        }else html+='<p class="muted">HT/FT: brak wystarczających danych historycznych.</p>';
+        html+='</div>';
+    }
+    el.innerHTML=html;
+}
+async function archiveRender(){
+    archiveRecords=await archiveAll();
+    const day=$('archiveDate').value,league=$('archiveLeague').value,filter=$('archiveFilter').value;
+    const rows=archiveRecords.filter(r=>r.fixture.date===day&&(league==='all'||r.leagueId===league)&&(filter==='all'||filter==='predicted'&&archivePreferred(r)||filter==='finished'&&r.fixture.finished)).sort((a,b)=>a.fixture.kickoff-b.fixture.kickoff);
+    const list=$('archiveList');list.replaceChildren();
+    const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' spotkań w widoku • '+archiveRecords.length+' w archiwum urządzenia';list.append(note);
+    if(!rows.length){const p=document.createElement('p');p.textContent='Brak zapisanych meczów dla wybranych filtrów.';list.append(p);}
+    for(const r of rows){
+        const f=r.fixture,button=document.createElement('button');button.type='button';button.style.cssText='display:block;width:100%;text-align:left;margin:6px 0;padding:12px;';
+        const p=archivePreferred(r);
+        button.textContent=f.time+' | '+f.league+' | '+f.home+' – '+f.away+(f.score?' | '+f.score.join(':'):'')+' | '+(p?'Prognoza zapisana':'Bez prognozy');
+        button.onclick=()=>archiveDetails(r.key);list.append(button);
+    }
+    if(!rows.some(r=>r.key===archiveSelected)){$('archiveDetail').innerHTML='';archiveSelected='';}else archiveDetails(archiveSelected);
+}
+async function archiveSync(days){
+    if(archiveBusy)return;
+    archiveBusy=true;$('archiveSync').disabled=true;
+    let done=0,errors=[],total=days.length*Object.keys(espnLeagues).length;
+    try{
+        for(const day of days){
+            const leagues=Object.keys(espnLeagues);
+            for(let i=0;i<leagues.length;i+=2){
+                await Promise.all(leagues.slice(i,i+2).map(async league=>{
+                    try{
+                        const d=await callApi('archive/day',{date:day,league,predict:day>=archiveToday()?'1':'0'});
+                        for(const item of d.matches){
+                            let snapshot=null;
+                            try{snapshot=archiveBasic(item,d.generatedAt);}catch(e){errors.push(espnLeagues[league]+': model niedostępny');}
+                            await archiveMerge(item,snapshot);
+                        }
+                        if(d.warning)errors.push(espnLeagues[league]+': '+d.warning);
+                    }catch(e){errors.push(espnLeagues[league]+': '+e.message);}
+                    finally{done++;$('archiveStatus').textContent='Synchronizacja: '+done+' / '+total+' lig i dat.';}
+                }));
+                if($('archive').classList.contains('active'))await archiveRender();
+            }
+        }
+        $('archiveStatus').textContent=errors.length?'Zapisano dostępne dane. Problemy: '+[...new Set(errors)].join(' • '):'Synchronizacja zakończona. Dane zapisane na tym urządzeniu.';
+        await archiveRender();
+    }catch(e){$('archiveStatus').textContent='Błąd zapisu archiwum: '+e.message;}
+    finally{archiveBusy=false;$('archiveSync').disabled=false;}
+}
+$('archiveDate').value=archiveToday();
+for(const [id,name] of Object.entries(espnLeagues))$('archiveLeague').add(new Option(name,id));
+for(const id of ['archiveDate','archiveLeague','archiveFilter'])$(id).onchange=()=>archiveRender().catch(e=>$('archiveStatus').textContent=e.message);
+$('archiveSync').onclick=()=>archiveSync([$('archiveDate').value]);
+$('archiveExport').onclick=async()=>{
+    try{
+        const records=await archiveAll(),url=URL.createObjectURL(new Blob([JSON.stringify({version:1,records},null,2)],{type:'application/json'}));
+        const a=document.createElement('a');a.href=url;a.download='football-archive-'+archiveToday()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){$('archiveStatus').textContent=e.message;}
+};
+$('archiveImport').onclick=()=>$('archiveFile').click();
+$('archiveFile').onchange=async()=>{
+    try{
+        const file=$('archiveFile').files[0];if(!file)return;
+        if(file.size>100*1024*1024)throw Error('Plik kopii jest za duży.');
+        const d=JSON.parse(await file.text());
+        if(d.version!==1||!Array.isArray(d.records))throw Error('Nieprawidłowy format kopii.');
+        for(const r of d.records){
+            if(!r.fixture||!Object.hasOwn(espnLeagues,r.leagueId)||!Number.isFinite(r.fixture.kickoff)||!Number.isFinite(r.fixture.id))continue;
+            // Accept only structurally valid saved snapshots; they are user-imported, not independently verified.
+            await archiveMerge({fixture:r.fixture,leagueId:r.leagueId});
+            for(const k of ['basic','detailed']){
+                const p=r[k];
+                if(p&&archiveEligible(p,r.fixture)&&Number.isFinite(p.lambdaH)&&p.lambdaH>=0&&p.lambdaH<=100&&Number.isFinite(p.lambdaA)&&p.lambdaA>=0&&p.lambdaA<=100&&p.oneXTwo&&Array.isArray(p.scores)&&p.totals)await archiveMerge({fixture:r.fixture,leagueId:r.leagueId},p,k);
+            }
+        }
+        $('archiveStatus').textContent='Wczytano kopię użytkownika. Nie zweryfikowano niezależnie jej zawartości.';await archiveRender();
+    }catch(e){$('archiveStatus').textContent='Błąd importu: '+e.message;}
+    finally{$('archiveFile').value='';}
+};
+document.querySelector('[data-tab="archive"]').addEventListener('click',()=>archiveRender().catch(e=>$('archiveStatus').textContent=e.message));
+async function archiveDaily(){
+    if(archiveBusy)return;
+    const today=archiveToday();
+    // Refresh yesterday and today and pre-compute tomorrow, while the app is open.
+    const days=[today,archiveDateShift(today,1),archiveDateShift(today,-1)];
+    await archiveSync(days);
+}
+archiveRender().catch(e=>$('archiveStatus').textContent='Pamięć przeglądarki niedostępna: '+e.message);
+setTimeout(()=>archiveDaily(),2000);
+setInterval(()=>archiveDaily(),60*60*1000);
