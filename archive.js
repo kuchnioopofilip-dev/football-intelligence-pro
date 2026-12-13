@@ -36,12 +36,27 @@ async function archiveMerge(item,snapshot=null,kind='basic'){
     });
 }
 function archiveSnapshot(d,model,halves,at,kind,params){
-    if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff)return null;
+    if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff||Date.now()/1000>=d.fixture.kickoff)return null;
     const o={at,kind,modelVersion:'2026-12-13-v1',params,lambdaH:model.lh,lambdaA:model.la,
         oneXTwo:{'1':model.home,'X':model.draw,'2':model.away},btts:model.btts,
         totals:Object.fromEntries([.5,1.5,2.5,3.5,4.5,5.5].map(k=>[k,model.prob(c=>c.i+c.j>k)])),
         scores:model.cells.slice().sort((x,y)=>y.p-x.p).slice(0,20).map(c=>[c.i+':'+c.j,c.p]),
         halves:halves||null,nH:model.h.length,nA:model.a.length,leagueN:d.leagueN};
+    if(kind==='detailed'){
+        o.extra=d.extra||[];
+        o.countMarkets=[];
+        for(const [name,kf,ka,lines] of [
+            ['Rzuty rożne','cf','ca',[5.5,7.5,8.5,9.5,10.5,11.5,12.5]],
+            ['Żółte kartki','yf','ya',[1.5,2.5,3.5,4.5,5.5,6.5]],
+            ['Strzały','sf','sa',[10.5,15.5,20.5,25.5,30.5,35.5]]
+        ]){
+            try{
+                const h=countDist(model.h,model.a,kf,ka).p,a=countDist(model.a,model.h,kf,ka).p;
+                const p=conv(h,a);
+                o.countMarkets.push({name,totals:lines.map(k=>[k,p.reduce((v,x,i)=>v+(i>k?x:0),0)])});
+            }catch(e){/* insufficient source observations: omit market */}
+        }
+    }
     return Number.isFinite(o.lambdaH)&&Number.isFinite(o.lambdaA)?o:null;
 }
 async function archiveSaveDetailed(d,model,halves){
@@ -82,12 +97,15 @@ function archiveDetails(key){
         if(!p)continue;
         const actual=f.score?archiveActualProbability(p,f):null;
         const result=f.score?archiveResult(f.score):null, htft=f.score&&f.ht?archiveResult(f.ht)+'/'+result:null;
-        html+='<div class="card"><h3>'+(kind==='detailed'?'Prognoza szczegółowa — zapisana po analizie':'Prognoza automatyczna — model bramkowy')+'</h3><p class="muted">Zapis: '+esc(new Date(p.at*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}))+' • '+p.nH+' / '+p.nA+' meczów. '+(kind==='basic'?'Bez xG i szczegółowych statystyk.':'Ustawienia z chwili analizy.')+'</p>';
+        html+='<div class="card"><h3>'+(kind==='detailed'?'Prognoza szczegółowa — zapisana po analizie':'Prognoza automatyczna — model bramkowy')+'</h3><p class="muted">Zapis: '+esc(new Date(p.at*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}))+' • '+esc(p.nH)+' / '+esc(p.nA)+' meczów. '+(kind==='basic'?'Bez xG i szczegółowych statystyk.':'Ustawienia z chwili analizy.')+'</p>';
         html+='<div class="grid">'+metric('Oczekiwane gole',fmt(p.lambdaH)+' : '+fmt(p.lambdaA))+(actual!==null?metric('Szansa na rzeczywisty wynik',archivePct(actual)):'')+'</div>';
         html+='<h3>1X2</h3>'+['1','X','2'].map(k=>pair(k+(k===result?' ✓':'') ,archivePct(p.oneXTwo[k]))).join('');
         html+=pair('BTTS – tak',archivePct(p.btts))+pair('BTTS – nie',archivePct(1-p.btts));
         html+='<h3>Powyżej / poniżej liczby goli</h3><table><tr><th>Linia</th><th>Powyżej</th><th>Poniżej</th></tr>'+Object.entries(p.totals).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+archivePct(v)+'</td><td>'+archivePct(1-v)+'</td></tr>').join('')+'</table>';
         html+='<h3>Dokładne wyniki — 20 najwyższych prawdopodobieństw</h3>'+p.scores.map(([k,v])=>pair(esc(k)+(f.score&&k===f.score.join(':')?' ✓':''),archivePct(v))).join('');
+        if(Array.isArray(p.countMarkets)&&p.countMarkets.length){
+            html+='<h3>Pozostałe rynki — zapisane szanse</h3>'+p.countMarkets.map(m=>'<h4>'+esc(m.name)+'</h4><table><tr><th>Linia łączna</th><th>Powyżej</th><th>Poniżej</th></tr>'+m.totals.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+archivePct(v)+'</td><td>'+archivePct(1-v)+'</td></tr>').join('')+'</table>').join('');
+        }
         if(p.halves){
             const h=p.halves;
             html+='<h3>HT/FT</h3>'+Object.entries(h.htft).sort((a,b)=>b[1]-a[1]).map(([k,v])=>pair(esc(k)+(k===htft?' ✓':''),archivePct(v))).join('');
@@ -180,6 +198,7 @@ async function archiveDaily(){
     const today=archiveToday();
     // Refresh yesterday and today and pre-compute tomorrow, while the app is open.
     const days=[today,archiveDateShift(today,1),archiveDateShift(today,-1)];
+    try{for(const r of await archiveAll())if(!r.fixture.finished&&r.fixture.date<today&&r.fixture.date>=archiveDateShift(today,-14)&&!days.includes(r.fixture.date))days.push(r.fixture.date);}catch(e){}
     await archiveSync(days);
 }
 archiveRender().catch(e=>$('archiveStatus').textContent='Pamięć przeglądarki niedostępna: '+e.message);
