@@ -471,7 +471,7 @@ def build_player_report(league,f,H,A,player_matches):
 
 
 def model_history_rows(past):
-    return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away']} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
+    return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away'],'ht':[m['halves']['home'][0],m['halves']['away'][0]] if set(m.get('halves',{}))=={'home','away'} else None} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
 
 def model_history(league,day):
     if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga.')
@@ -486,6 +486,23 @@ def model_history(league,day):
                 raw[m['fixture']['id']]=m
         month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
     return {'history':model_history_rows(raw.values()),'cutoff':cutoff,'date':end.isoformat(),'provider':'ESPN'}
+
+def model_details(league,ids,kind):
+    if league not in ESPN_LEAGUES or kind not in ('team','player') or not 1<=len(ids)<=12: raise ValueError()
+    def fetch(mid):
+        try:
+            d=espn(league,'summary',event=mid)
+            c=(d.get('header',{}).get('competitions') or [{}])[0]
+            if str(c.get('id'))!=str(mid) or not c.get('status',{}).get('type',{}).get('completed'): return None
+            if kind=='player':
+                players=summary_players(d)
+                return {'id':mid,'players':{tid:[{'id':p['id'],'position':p['position'],'stats':p['stats']} for p in rows.values() if p['played'] is True] for tid,rows in players.items()}}
+            stats=espn_stats(d)
+            return {'id':mid,'stats':{str(t):{k:v for k,v in row.items() if k in ('Corner Kicks','Yellow Cards','Total Shots')} for t,row in stats.items()}}
+        except (DataError,TypeError,AttributeError,KeyError,ValueError): return None
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        result=list(pool.map(fetch,ids))
+    return {'details':[x for x in result if x is not None],'requested':len(ids),'received':sum(x is not None for x in result)}
 
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
@@ -800,7 +817,7 @@ def html():
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="models"></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n</script>',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -893,6 +910,10 @@ class Handler(BaseHTTPRequestHandler):
                 data=[fixture_info(f) for f in day_matches(league,d)]
             elif p.path=='/api/model/history':
                 data=model_history(league,date.fromisoformat(val('date')).isoformat())
+            elif p.path=='/api/model/details':
+                ids=list(dict.fromkeys(int(x) for x in val('ids').split(',')))
+                if any(i<1 for i in ids): raise ValueError()
+                data=model_details(league,ids,val('kind','team'))
             elif p.path=='/api/archive/day':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=archive_day(league,d,val('predict','1')=='1')
