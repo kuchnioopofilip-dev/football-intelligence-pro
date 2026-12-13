@@ -87,7 +87,9 @@ function playerView(){
     if(!p){el.textContent=t?'Brak wybranego zawodnika.':'Najpierw przeanalizuj mecz.';return;}
     const rows=selectedPlayerRows(p,Number($('playerN').value),$('playerVenue').value);
     const labels=playerReport.labels||{};
-    const keys=[...new Set(rows.flatMap(r=>Object.keys(r.stats||{})))].sort((a,b)=>(a==='minutes'?-1:b==='minutes'?1:0)||String(labels[a]||a).localeCompare(labels[b]||b,'pl'));
+    const goalkeeper=/^(g|gk|goal\s*keeper|goalie|bramkarz)$/i.test(String(p.position||'').trim());
+    const concededKey=k=>/^(goals?conceded|goals?against|goals?allowed|totalgoalsconceded|totalgoalsagainst|totalgoalsallowed|bramkistracone|straconebramki)$/i.test(String(k).replace(/[^a-z]/gi,''));
+    const keys=[...new Set(rows.flatMap(r=>Object.keys(r.stats||{})))].filter(k=>goalkeeper||(!concededKey(k)&&!concededKey(labels[k]||''))).sort((a,b)=>(a==='minutes'?-1:b==='minutes'?1:0)||String(labels[a]||a).localeCompare(labels[b]||b,'pl'));
     const roster=p.matchRoster?(p.starter===true?'Pierwszy skład wg ESPN':'Zawodnik w składzie meczowym ESPN'):p.inSquad?'Kadra klubowa ESPN — skład na mecz niepotwierdzony':'Występował w historii drużyny — obecny skład niepotwierdzony';
     let html='<div class="card"><h2>'+esc(p.name)+'</h2><p class="muted">'+esc(t.name)+' • '+esc(p.position||'Pozycja nieznana')+(p.jersey?' • nr '+esc(p.jersey):'')+'</p><p>'+esc(roster)+'</p><p class="muted">Dane indywidualne z '+t.sourceMatches+' / '+t.historyMatches+' przeanalizowanych spotkań drużyny. Wybrana próba: '+rows.length+' występów. Większy zakres drużynowy wybierzesz w ustawieniach analizy meczu.</p></div>';
     if(!rows.length){el.innerHTML=html+'<div class="notice">Brak potwierdzonych historycznych występów w tym zakresie.</div>';return;}
