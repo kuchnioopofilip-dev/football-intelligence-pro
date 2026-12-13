@@ -24,12 +24,12 @@ class DataError(Exception): pass
 
 def espn(league,endpoint,**params):
     if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga ESPN.')
-    if endpoint not in ('scoreboard','summary'): raise ValueError()
+    if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/roster',endpoint): raise ValueError()
     url='https://site.api.espn.com/apis/site/v2/sports/soccer/'+league+'/'+endpoint+'?'+urlencode(params)
     now=time.time()
     with LOCK:
         item=CACHE.get(url)
-        if item and now-item[0]<(86400 if endpoint=='summary' else 300): return item[1]
+        if item and now-item[0]<(86400 if endpoint=='summary' and (item[1].get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') else 300): return item[1]
     try:
         with urlopen(Request(url,headers={'Accept':'application/json'}),timeout=10) as response:
             data=json.load(response)
@@ -279,6 +279,137 @@ def row(f,team,stats):
         values.extend([numeric(own.get(key)),numeric(other.get(key))])
     return ';'.join('' if v is None else str(int(v)) if isinstance(v,float) and v.is_integer() else str(v) for v in values)
 
+
+PLAYER_KEYS={
+ 'totalgoals':'goals','goals':'goals','goalassists':'assists','assists':'assists',
+ 'totalshots':'shots','shots':'shots','shotsontarget':'shotsOnTarget','shotsongoal':'shotsOnTarget',
+ 'foulscommitted':'fouls','fouls':'fouls','foulssuffered':'foulsDrawn','foulsdrawn':'foulsDrawn','wasfouled':'foulsDrawn',
+ 'yellowcards':'yellowCards','redcards':'redCards','offsides':'offsides','saves':'saves','goalsconceded':'goalsConceded',
+ 'minutes':'minutes','minutesplayed':'minutes','minsplayed':'minutes','totalpasses':'passes','passes':'passes',
+ 'accuratepasses':'accuratePasses','passaccuracy':'passAccuracy','tackles':'tackles','totaltackles':'tackles',
+ 'interceptions':'interceptions','clearances':'clearances','blockedshots':'blockedShots',
+ 'expectedgoals':'xG','xg':'xG','expectedassists':'xA','xa':'xA','shotassists':'keyPasses','keypasses':'keyPasses'
+}
+PLAYER_LABELS={'goals':'Bramki','assists':'Asysty','shots':'Strzały','shotsOnTarget':'Strzały celne','fouls':'Faule popełnione','foulsDrawn':'Faule na zawodniku','yellowCards':'Żółte kartki','redCards':'Czerwone kartki','offsides':'Spalone','saves':'Obrony','goalsConceded':'Bramki stracone','minutes':'Minuty','passes':'Podania','accuratePasses':'Celne podania','passAccuracy':'Celność podań (%)','tackles':'Odbiory','interceptions':'Przechwyty','clearances':'Wybicia','blockedShots':'Zablokowane strzały','xG':'xG','xA':'xA','keyPasses':'Kluczowe podania'}
+def player_identity(p):
+    a=p.get('athlete') if isinstance(p.get('athlete'),dict) else p
+    if not isinstance(a,dict): return None
+    aid=str(a.get('id',''))
+    name=a.get('displayName') or a.get('fullName') or a.get('shortName')
+    if not aid.isdigit() or not name: return None
+    pos=p.get('position') or a.get('position') or {}
+    pos=(pos.get('displayName') or pos.get('name') or pos.get('abbreviation') or '') if isinstance(pos,dict) else str(pos)
+    return {'id':aid,'name':str(name),'position':pos,'jersey':str(p.get('jersey') or a.get('jersey') or '')}
+def player_numeric(raw):
+    if isinstance(raw,bool) or raw is None: return None
+    if isinstance(raw,str): raw=raw.strip().rstrip('%').replace(',','.')
+    try:
+        n=float(raw)
+        return n if math.isfinite(n) and 0<=n<=10000 else None
+    except (ValueError,TypeError): return None
+def player_stats(items):
+    result={}
+    if not isinstance(items,list): return result
+    for item in items:
+        if not isinstance(item,dict): continue
+        name=str(item.get('name') or item.get('label') or item.get('displayName') or '')
+        norm=re.sub(r'[^a-z]','',name.lower())
+        key=PLAYER_KEYS.get(norm) or name
+        raw=item.get('value')
+        if raw is None: raw=item.get('displayValue')
+        n=player_numeric(raw)
+        if key and n is not None: result[key]=n
+    return result
+def sub_flag(value):
+    return value if isinstance(value,bool) else value.get('didSub') if isinstance(value,dict) else None
+def summary_players(data):
+    out={}
+    for team in data.get('rosters') or []:
+        if not isinstance(team,dict): continue
+        tid=str((team.get('team') or {}).get('id',''))
+        if not tid.isdigit(): continue
+        players={}
+        for p in team.get('roster') or []:
+            if not isinstance(p,dict): continue
+            identity=player_identity(p)
+            if not identity: continue
+            stats=player_stats(p.get('stats') or p.get('statistics'))
+            starter=p.get('starter') if isinstance(p.get('starter'),bool) else None
+            sub=sub_flag(p.get('subbedIn'))
+            played=True if starter is True or sub is True or stats.get('minutes',0)>0 else False if starter is False and sub is False else None
+            players[identity['id']]={**identity,'starter':starter,'played':played,'stats':stats}
+        out[tid]=players
+    # Some ESPN summaries expose a separate player box score. Merge named
+    # fields only when explicitly aligned with the source's labels.
+    for team in (data.get('boxscore') or {}).get('players') or []:
+        if not isinstance(team,dict): continue
+        tid=str((team.get('team') or {}).get('id',''))
+        if not tid.isdigit(): continue
+        players=out.setdefault(tid,{})
+        for group in team.get('statistics') or []:
+            if not isinstance(group,dict): continue
+            names=group.get('names') or group.get('keys') or []
+            for p in group.get('athletes') or []:
+                if not isinstance(p,dict): continue
+                identity=player_identity(p)
+                if not identity: continue
+                stats=p.get('stats') or []
+                if isinstance(stats,list) and stats and isinstance(stats[0],dict): values=player_stats(stats)
+                elif isinstance(names,list) and isinstance(stats,list) and len(names)==len(stats):
+                    values=player_stats([{'name':k,'value':v} for k,v in zip(names,stats)])
+                else: values={}
+                row=players.setdefault(identity['id'],{**identity,'starter':None,'played':None,'stats':{}})
+                row['stats'].update(values)
+                if values.get('minutes',0)>0: row['played']=True
+    return out
+def squad_players(data):
+    out={}
+    def walk(items):
+        if not isinstance(items,list): return
+        for p in items:
+            if not isinstance(p,dict): continue
+            if isinstance(p.get('items'),list): walk(p['items']); continue
+            if isinstance(p.get('athletes'),list): walk(p['athletes']); continue
+            i=player_identity(p)
+            if i: out[i['id']]=i
+    walk(data.get('athletes') or data.get('roster') or [])
+    return out
+
+def build_player_report(league,f,H,A,player_matches):
+    warnings=[]
+    teams=[]
+    target={}
+    try: target=summary_players(espn(league,'summary',event=f['fixture']['id']))
+    except DataError as e: warnings.append('Skład meczowy: '+str(e))
+    future=f['fixture']['timestamp']>int(time.time())
+    for side,matches in [('home',H),('away',A)]:
+        team=f['teams'][side]; tid=str(team['id']); catalog={}
+        for m in matches:
+            mid=m['fixture']['id']
+            for aid,p in player_matches.get(mid,{}).get(tid,{}).items():
+                entry=catalog.setdefault(aid,{**{k:p[k] for k in ('id','name','position','jersey')},'history':[],'inSquad':False,'matchRoster':False,'starter':None})
+                # Do not silently convert missing stats / bench appearances into zero.
+                if p['played'] is not True: continue
+                opponent=next((x['name'] for x in m['teams'].values() if str(x['id'])!=tid),'')
+                venue='H' if str(m['teams']['home']['id'])==tid else 'A'
+                entry['history'].append({'date':fixture_info(m)['date'],'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
+        # A current club roster is not historical evidence. Only request for upcoming fixtures.
+        roster={}
+        if future:
+            try: roster=squad_players(espn(league,'teams/'+tid+'/roster'))
+            except DataError as e: warnings.append(team['name']+': '+str(e))
+        for aid,p in roster.items():
+            entry=catalog.setdefault(aid,{**p,'history':[],'matchRoster':False,'starter':None})
+            entry['inSquad']=True
+        for aid,p in target.get(tid,{}).items():
+            entry=catalog.setdefault(aid,{**{k:p[k] for k in ('id','name','position','jersey')},'history':[],'inSquad':False})
+            entry['matchRoster']=True;entry['starter']=p['starter']
+        active=bool(roster or target.get(tid))
+        players=sorted(catalog.values(),key=lambda x:(not x.get('matchRoster',False),not x.get('inSquad',False),-len(x['history']),x['name']))
+        teams.append({'id':tid,'name':team['name'],'side':side,'rosterAvailable':bool(roster),'matchRosterAvailable':bool(target.get(tid)),'players':players,'historyMatches':len(matches),'sourceMatches':sum(bool(player_matches.get(m['fixture']['id'],{}).get(tid)) for m in matches)})
+    return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future}
+
+
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
@@ -300,18 +431,18 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     h=f['teams']['home']['id']; a=f['teams']['away']['id']
     H=history(h,nh,vh); A=history(a,na,va)
     if not H or not A: raise DataError('ESPN: brak zakończonych meczów obu drużyn w wybranym zakresie.')
-    stat={}; warnings=[]
+    stat={}; warnings=[]; player_matches={}
     selected={m['fixture']['id']:m for m in H+A}
     ids=list(selected)
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
     def fetch(mid):
         try:
             data=espn(league,'summary',event=mid)
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),None
-        except DataError as e: return mid,{},{},str(e)
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),summary_players(data),None
+        except DataError as e: return mid,{},{},{},str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for mid,values,hp,error in pool.map(fetch,ids):
-            stat[mid]=values; halves[mid].update(hp)
+        for mid,values,hp,players,error in pool.map(fetch,ids):
+            stat[mid]=values; halves[mid].update(hp); player_matches[mid]=players
             if error: warnings.append(error)
     def expanded(matches,team):
         result=[]
@@ -339,7 +470,8 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
         extra.append(item)
     league_halves=[m['halves'] for m in past if set(m.get('halves',{}))=={'home','away'}]
     league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
-    return {'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    player_report=build_player_report(league,f,H,A,player_matches)
+    return {'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
       'leagueN':len(past),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -416,6 +548,7 @@ async function callApi(path,params){
 }
 function clearAnalysis(){
     M=null;espnReport=null;
+    if(typeof renderPlayers==='function')renderPlayers(null);
     $('home').value=$('away').value=$('histH').value=$('histA').value='';
     for(const id of ['summary','heat','scores','stats','marketTable','custom','mc','err','dataErr','espnExtra','halfOutput']) $(id).innerHTML='';
     $('status').textContent='Wybierz mecz i uruchom analizę.';
@@ -459,6 +592,7 @@ $('apiAnalyze').onclick=async()=>{
         source='espn';espnReport=d;
         if(!recalc())throw Error($('err').textContent);
         renderExtra(d);
+        if(typeof renderPlayers==='function')renderPlayers(d.players);
         const halfSnapshot=renderHalves(d);
         if(typeof archiveSaveDetailed==='function') archiveSaveDetailed(d,M,halfSnapshot).catch(e=>console.warn('Archiwum:',e.message));
         $('apiStatus').textContent='ESPN: '+d.h.length+' / '+d.a.length+' meczów; statystyki szczegółowe: '+d.covered+'/'+d.requested+'. Średnie ligowe: '+d.leagueN+' wyników. '+d.warnings.join(' ');
@@ -560,11 +694,15 @@ loadFixtures();
 ARCHIVE_UI='''<div class="card"><h2>Archiwum meczów i prognoz</h2><p class="muted">Mecze wszystkich obsługiwanych lig. Prognozy zamrożone przed rozpoczęciem spotkania; rzeczywisty wynik aktualizowany osobno. Zapis na tym urządzeniu.</p><div class="grid"><div><label>Data</label><input id="archiveDate" type="date"></div><div><label>Liga</label><select id="archiveLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Widok</label><select id="archiveFilter"><option value="all">Wszystkie mecze</option><option value="predicted">Z prognozą</option><option value="finished">Zakończone</option></select></div></div><div class="actions"><button class="primary" id="archiveSync">Pobierz mecze z tej daty</button><button id="archiveExport">Eksportuj kopię archiwum</button><button id="archiveImport">Wczytaj kopię</button><input id="archiveFile" type="file" accept="application/json" hidden></div><p id="archiveStatus" role="status" class="muted"></p><div id="archiveList"></div></div><div id="archiveDetail"></div>'''
 
 
+PLAYER_UI='''<div class="card"><h2>Zawodnicy obu drużyn</h2><p class="muted">Składy i występy z ESPN. Statystyki tylko z meczów sprzed analizowanego spotkania. Prognozy warunkowe — nie gwarantują występu.</p><div id="playerStatus" role="status" class="muted">Najpierw wybierz i przeanalizuj mecz.</div><div class="grid"><div><label>Drużyna</label><select id="playerTeam"></select></div><div><label>Zawodnik</label><select id="playerPick"></select></div><div><label>Ostatnie występy</label><select id="playerN"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option><option value="20">20</option><option value="30">30</option></select></div><div><label>Miejsce</label><select id="playerVenue"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option></select></div></div></div><div id="playerOutput"></div>'''
+
+
 def html():
     s=Path(__file__).with_name('index.html').read_text(encoding='utf-8')
     s=s.replace('<section id="analysis" class="active">','<section id="analysis" class="active">'+UI,1)
     s=s.replace('<button data-tab="markets">Prawdopodobieństwa</button>','<button data-tab="markets">Prawdopodobieństwa</button><button data-tab="halves">Połowy / HT-FT</button>',1)
     s=s.replace('<button data-tab="settings">Ustawienia / eksport</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="settings">Ustawienia / eksport</button>',1)
+    s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="players">Zawodnicy</button><button data-tab="archive">Archiwum meczów</button>',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -575,7 +713,8 @@ def html():
     s=s.replace('Dane nie są pobierane z internetu.','Historia jest pobierana z ESPN.')
     s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; brak backtestingu.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
