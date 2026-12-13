@@ -788,7 +788,7 @@ function apiSelect() {
         ).map(
             f => [
                 String(f.id),
-                f.home+' – '+f.away
+                f.date.slice(0,10)+' | '+f.home+' – '+f.away
             ]
         )
     );
@@ -896,8 +896,8 @@ $('apiLoad').onclick = async () => {
             'Pobrano '+apiFixtures.length+' meczów. '+
             (
                 apiFixtures.length
-                ? 'Wybierz spotkanie.'
-                : 'Brak spotkań w wybranym dniu.'
+                ? (apiFixtures.some(f=>f.date.slice(0,10)!==$('apiDate').value) ? 'Brak spotkań w wybranym dniu w źródle. Pokazano dostępne mecze w zakresie ±7 dni; sprawdź daty.' : 'Wybierz spotkanie.')
+                : 'Brak spotkań w źródle dla tego dnia lub najbliższych dni.'
             );
 
     } catch(e) {
@@ -926,7 +926,7 @@ $('apiAnalyze').onclick = async () => {
             {
                 provider:$('provider').value,
                 league:$('espnLeague').value,
-                date:$('apiDate').value,
+                date:apiFixtures.find(f=>String(f.id)===$('apiFixture').value)?.date.slice(0,10) || $('apiDate').value,
                 id:$('apiFixture').value,
                 nh:$('nh').value,
                 na:$('na').value,
@@ -975,6 +975,7 @@ $('apiAnalyze').onclick = async () => {
 };
 
 resetProvider();
+$('apiLoad').click();
 '''
 
 
@@ -1005,6 +1006,10 @@ def html():
         'Obsługa źródeł API. Brak backtestingu.'
     )
 
+    s = s.replace("let M=null,source='demo';", "let M=null,source='manual';",1)
+    s = s.replace('value="Drużyna A"','placeholder="Wybierz gospodarzy"',1).replace('value="Drużyna B"','placeholder="Wybierz gości"',1)
+    s = s.replace(";demo();", ";$('status').textContent='Brak danych — wybierz ligę i pobierz mecze.';",1)
+    s = s.replace('<button id="demo">Załaduj fikcyjne dane demo</button>','<button id="demo" hidden></button>',1)
     return s.replace(
         '</script>',
         JS + '\n</script>',
@@ -1110,7 +1115,12 @@ class Handler(BaseHTTPRequestHandler):
                 ).isoformat()
 
                 if provider == 'open':
-                    matches = [m for m in open_matches(val('league'),d) if m['fixture']['date']==d]
+                    all_matches = open_matches(val('league'),d)
+                    matches = [m for m in all_matches if m['fixture']['date']==d]
+                    if not matches:
+                        selected = date.fromisoformat(d)
+                        nearby = [m for m in all_matches if abs((date.fromisoformat(m['fixture']['date'])-selected).days)<=7]
+                        matches = sorted(nearby,key=lambda m:(abs((date.fromisoformat(m['fixture']['date'])-selected).days),m['fixture']['date']))
                 elif provider == 'espn':
 
                     matches = espn_events(
