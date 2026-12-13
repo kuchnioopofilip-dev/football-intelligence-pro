@@ -10,8 +10,71 @@ const playerMarkets=[
     ['clearances','Wybicia',[.5,1.5,2.5,3.5]],['keyPasses','Kluczowe podania',[.5,1.5,2.5]],
     ['passes','Podania',[14.5,24.5,34.5,44.5,54.5]],['accuratePasses','Celne podania',[14.5,24.5,34.5,44.5]]
 ];
+const playerGroups=[
+ ['Atak',['goals','assists','shots','shotsOnTarget','xG','xA','offsides','keyPasses']],
+ ['Faule i kartki',['fouls','foulsDrawn','yellowCards','redCards']],
+ ['Podania',['passes','accuratePasses','passAccuracy']],
+ ['Obrona',['tackles','interceptions','clearances','blockedShots']],
+ ['Bramkarz',['saves','goalsConceded']],
+ ['Czas gry',['minutes']]
+];
+const playerDefaultStats=['goals','assists','shots','shotsOnTarget'];
+const playerFilterKey='football-player-display-v1';
+let playerPrefs={keys:[...playerDefaultStats],all:false,summary:true,forecasts:true,history:false};
+try{
+    const v=JSON.parse(localStorage.getItem(playerFilterKey)||'null');
+    if(v&&Array.isArray(v.keys))playerPrefs={keys:v.keys.filter(k=>typeof k==='string'),all:v.all===true,summary:v.summary!==false,forecasts:v.forecasts!==false,history:v.history===true};
+}catch(e){}
+function savePlayerPrefs(){try{localStorage.setItem(playerFilterKey,JSON.stringify(playerPrefs));}catch(e){}}
+const playerFilters=document.createElement('div');
+playerFilters.id='playerFilters';playerFilters.className='card';playerFilters.hidden=true;
+$('playerOutput').before(playerFilters);
+function playerFilterControl(keys,labels){
+    playerFilters.hidden=false;
+    playerFilters.replaceChildren();
+    const h=document.createElement('h3');h.textContent='Wybierz statystyki do wyświetlenia';playerFilters.append(h);
+    const note=document.createElement('p');note.className='muted';note.textContent='Filtr dotyczy średnich, prognoz i historii. Nie usuwa danych z ESPN.';playerFilters.append(note);
+    const toolbar=document.createElement('div');toolbar.className='actions';playerFilters.append(toolbar);
+    function button(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{fn();savePlayerPrefs();playerView();};toolbar.append(b);}
+    button('Najważniejsze',()=>{playerPrefs.keys=[...playerDefaultStats];playerPrefs.all=false;});
+    button('Zaznacz wszystkie',()=>{playerPrefs.all=true;});
+    button('Odznacz wszystkie',()=>{playerPrefs.keys=[];playerPrefs.all=false;});
+    const selected=k=>playerPrefs.all||playerPrefs.keys.includes(k);
+    const change=(list,on)=>{
+        const set=new Set(playerPrefs.all?keys:playerPrefs.keys);
+        for(const k of list){if(on)set.add(k);else set.delete(k);}
+        playerPrefs.keys=[...set];playerPrefs.all=false;savePlayerPrefs();playerView();
+    };
+    function checkbox(parent,label,checked,fn,indeterminate=false){
+        const l=document.createElement('label');l.style.cssText='display:flex;align-items:center;gap:8px;margin:6px 0;cursor:pointer;line-height:1.35;';
+        const c=document.createElement('input');c.type='checkbox';c.checked=checked;c.indeterminate=indeterminate;c.style.cssText='width:18px;height:18px;margin:0;flex:0 0 18px;';c.onchange=()=>fn(c.checked);
+        const t=document.createElement('span');t.textContent=label;l.append(c,t);parent.append(l);
+    }
+    const box=document.createElement('details');box.open=playerFilters.dataset.expanded!=='0';box.ontoggle=()=>{playerFilters.dataset.expanded=box.open?'1':'0';};
+    const sum=document.createElement('summary');sum.style.cursor='pointer';sum.textContent='Statystyki ('+keys.filter(selected).length+' / '+keys.length+')';box.append(sum);
+    const grid=document.createElement('div');grid.className='grid';grid.style.marginTop='8px';box.append(grid);playerFilters.append(box);
+    const grouped=new Set(playerGroups.flatMap(x=>x[1]));
+    for(const [name,all] of [...playerGroups,['Pozostałe',keys.filter(k=>!grouped.has(k))]]){
+        const list=all.filter(k=>keys.includes(k));if(!list.length)continue;
+        const part=document.createElement('div');part.style.cssText='padding:8px 10px;border:1px solid rgba(140,160,185,.25);border-radius:8px;';
+        const n=list.filter(selected).length;
+        checkbox(part,name+' ('+n+'/'+list.length+')',n===list.length,on=>change(list,on),n>0&&n<list.length);
+        const items=document.createElement('div');items.style.paddingLeft='14px';part.append(items);
+        for(const k of list)checkbox(items,labels[k]||k,selected(k),on=>change([k],on));
+        grid.append(part);
+    }
+    const views=document.createElement('div');views.style.marginTop='12px';
+    const title=document.createElement('strong');title.textContent='Pokaż sekcje';views.append(title);
+    for(const [key,label] of [['summary','Średnie statystyki'],['forecasts','Prawdopodobieństwa'],['history','Historia występów']]){
+        checkbox(views,label,playerPrefs[key],on=>{playerPrefs[key]=on;savePlayerPrefs();playerView();});
+    }
+    playerFilters.append(views);
+    if(!keys.length){const p=document.createElement('p');p.className='muted';p.textContent='Brak statystyk w wybranej próbie.';playerFilters.append(p);}
+    return keys.filter(selected);
+}
 function renderPlayers(report){
     playerReport=report;
+    playerFilters.hidden=true;
     $('playerTeam').replaceChildren();$('playerPick').replaceChildren();$('playerOutput').innerHTML='';
     if(!report||!Array.isArray(report.teams)){
         $('playerStatus').textContent='Najpierw wybierz i przeanalizuj mecz.';return;
@@ -69,9 +132,10 @@ function playerPredict(rows,key){
     }catch(e){return null;}
     return {n:obs.length,mu,expectedMinutes,model,p,empirical:obs.map(x=>x.v)};
 }
-function playerForecastRows(rows){
+function playerForecastRows(rows,keys){
     const result=[];
     for(const [key,name,lines] of playerMarkets){
+        if(!keys.includes(key))continue;
         const pred=playerPredict(rows,key);
         if(!pred)continue;
         for(const line of lines){
@@ -84,30 +148,33 @@ function playerForecastRows(rows){
 }
 function playerView(){
     const t=currentPlayerTeam(),p=t?.players.find(x=>x.id===$('playerPick').value),el=$('playerOutput');
-    if(!p){el.textContent=t?'Brak wybranego zawodnika.':'Najpierw przeanalizuj mecz.';return;}
+    if(!p){playerFilters.hidden=true;el.textContent=t?'Brak wybranego zawodnika.':'Najpierw przeanalizuj mecz.';return;}
     const rows=selectedPlayerRows(p,Number($('playerN').value),$('playerVenue').value);
     const labels=playerReport.labels||{};
     const goalkeeper=/^(g|gk|goal\s*keeper|goalie|bramkarz)$/i.test(String(p.position||'').trim());
     const concededKey=k=>/^(goals?conceded|goals?against|goals?allowed|totalgoalsconceded|totalgoalsagainst|totalgoalsallowed|bramkistracone|straconebramki)$/i.test(String(k).replace(/[^a-z]/gi,''));
-    const keys=[...new Set(rows.flatMap(r=>Object.keys(r.stats||{})))].filter(k=>goalkeeper||(!concededKey(k)&&!concededKey(labels[k]||''))).sort((a,b)=>(a==='minutes'?-1:b==='minutes'?1:0)||String(labels[a]||a).localeCompare(labels[b]||b,'pl'));
+    const availableKeys=[...new Set(rows.flatMap(r=>Object.keys(r.stats||{})))].filter(k=>goalkeeper||(!concededKey(k)&&!concededKey(labels[k]||''))).sort((a,b)=>(a==='minutes'?-1:b==='minutes'?1:0)||String(labels[a]||a).localeCompare(labels[b]||b,'pl'));
+    const keys=playerFilterControl(availableKeys,labels);
     const roster=p.matchRoster?(p.starter===true?'Pierwszy skład wg ESPN':'Zawodnik w składzie meczowym ESPN'):p.inSquad?'Kadra klubowa ESPN — skład na mecz niepotwierdzony':'Występował w historii drużyny — obecny skład niepotwierdzony';
     let html='<div class="card"><h2>'+esc(p.name)+'</h2><p class="muted">'+esc(t.name)+' • '+esc(p.position||'Pozycja nieznana')+(p.jersey?' • nr '+esc(p.jersey):'')+'</p><p>'+esc(roster)+'</p><p class="muted">Dane indywidualne z '+t.sourceMatches+' / '+t.historyMatches+' przeanalizowanych spotkań drużyny. Wybrana próba: '+rows.length+' występów. Większy zakres drużynowy wybierzesz w ustawieniach analizy meczu.</p></div>';
     if(!rows.length){el.innerHTML=html+'<div class="notice">Brak potwierdzonych historycznych występów w tym zakresie.</div>';return;}
-    const minutes=playerSummary(rows,'minutes');
-    html+='<div class="grid">'+metric('Występy w próbie',String(rows.length))+metric('Średnie minuty',minutes.mean===null?'—':playerNumber(minutes.mean))+metric('Gole / 90 min',playerNumber(playerSummary(rows,'goals').rate90)||'—')+metric('Strzały celne / 90 min',playerNumber(playerSummary(rows,'shotsOnTarget').rate90)||'—')+'</div>';
-    if(keys.length){
-        html+='<div class="card"><h3>Wszystkie dostępne statystyki</h3><div class="tablewrap"><table><tr><th>Statystyka</th><th>Średnia / występ</th><th>Na 90 min</th><th>Próba</th></tr>'+keys.map(k=>{
+    if(!keys.length){el.innerHTML=html+'<div class="notice">Wybierz statystyki w filtrze powyżej. Jeśli wybrany zawodnik ich nie ma, zaznacz dostępne pozycje.</div>';return;}
+    if(!playerPrefs.summary&&!playerPrefs.forecasts&&!playerPrefs.history){el.innerHTML=html+'<div class="notice">Włącz przynajmniej jedną sekcję w filtrze.</div>';return;}
+    if(playerPrefs.summary&&keys.length){
+        html+='<div class="card"><h3>Wybrane statystyki</h3><div class="tablewrap"><table><tr><th>Statystyka</th><th>Średnia / występ</th><th>Na 90 min</th><th>Próba</th></tr>'+keys.map(k=>{
             const x=playerSummary(rows,k);const per90=k==='minutes'||/accuracy|pct|percent|percentage/i.test(k)?null:x.rate90;
             return '<tr><td>'+esc(labels[k]||k)+'</td><td>'+playerNumber(x.mean)+'</td><td>'+playerNumber(per90)+'</td><td>'+x.n+' / '+rows.length+'</td></tr>';
         }).join('')+'</table></div></div>';
     }
-    const preds=playerForecastRows(rows);
+    if(playerPrefs.forecasts){
+    const preds=playerForecastRows(rows,keys);
     html+='<div class="card"><h3>Prawdopodobieństwa indywidualne</h3><p class="muted">Warunkowo, jeśli zawodnik zagra; nie uwzględniają szansy wejścia na boisko. Poisson lub ujemny dwumianowy, waga ostatnich występów; brak backtestingu i korekty rywala. Minimum 3 obserwacje dla każdej statystyki.</p>';
     if(preds.length){
         html+='<div class="tablewrap"><table><tr><th>Statystyka</th><th>Linia</th><th>Powyżej</th><th>Poniżej</th><th>Historycznie powyżej</th><th>n</th></tr>'+preds.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+playerNumber(x.line)+'</td><td>'+pct(x.over)+'</td><td>'+pct(x.under)+'</td><td>'+pct(x.freq)+'</td><td>'+x.n+'</td></tr>').join('')+'</table></div>';
-    }else html+='<p>Brak wystarczających danych do prognoz indywidualnych.</p>';
+    }else html+='<p>Brak wystarczających danych lub modelu dla wybranych statystyk.</p>';
     html+='</div>';
-    html+='<div class="card"><h3>Historia występów</h3><div class="tablewrap"><table><tr><th>Data</th><th>Rywal</th><th>Miejsce</th><th>Skład</th>'+keys.map(k=>'<th>'+esc(labels[k]||k)+'</th>').join('')+'</tr>'+rows.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.opponent)+'</td><td>'+esc(r.venue)+'</td><td>'+(r.starter===true?'Wyjściowy':r.starter===false?'Z ławki':'')+'</td>'+keys.map(k=>'<td>'+playerNumber(r.stats?.[k])+'</td>').join('')+'</tr>').join('')+'</table></div></div>';
+    }
+    if(playerPrefs.history)html+='<div class="card"><h3>Historia występów</h3><div class="tablewrap"><table><tr><th>Data</th><th>Rywal</th><th>Miejsce</th><th>Skład</th>'+keys.map(k=>'<th>'+esc(labels[k]||k)+'</th>').join('')+'</tr>'+rows.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.opponent)+'</td><td>'+esc(r.venue)+'</td><td>'+(r.starter===true?'Wyjściowy':r.starter===false?'Z ławki':'')+'</td>'+keys.map(k=>'<td>'+playerNumber(r.stats?.[k])+'</td>').join('')+'</tr>').join('')+'</table></div></div>';
     el.innerHTML=html;
 }
 $('playerTeam').onchange=populatePlayerList;
