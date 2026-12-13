@@ -87,7 +87,7 @@ function proObserve(st,x,p){
     if(p?.detail?.blend){const actual=hg>ag?'1':hg===ag?'X':'2';st.blendHistory.push({p:Object.fromEntries(proComponents.map(k=>[k,p[k]])),actual});st.calHistory.push({mix:p.ensemble,actual});if(st.blendHistory.length>180)st.blendHistory.shift();if(st.calHistory.length>180)st.calHistory.shift();}
     if(p){st.training.push({lh:p.detail.lh,la:p.detail.la,hg,ag});if(st.training.length>250)st.training.shift();}
 }
-function proWalk(history,cutoff,evalFrom=Infinity){
+function proWalk(history,cutoff,evalFrom=Infinity,requireCalibration=false){
     const st=proState(),pending=[],seen=new Set(),results=[];
     const rows=(Array.isArray(history)?history:[]).filter(x=>x&&Number.isFinite(x.t)&&x.t+10800<=cutoff&&x.h&&x.a&&x.h!==x.a&&Number.isInteger(x.hg)&&x.hg>=0&&Number.isInteger(x.ag)&&x.ag>=0).sort((a,b)=>a.t-b.t||String(a.id).localeCompare(String(b.id)));
     let head=0;
@@ -95,7 +95,7 @@ function proWalk(history,cutoff,evalFrom=Infinity){
     for(const x of rows){
         if(seen.has(x.id))continue;seen.add(x.id);flush(x.t);
         let p=null;try{p=proForecast(st,x.h,x.a);}catch(e){}
-        if(x.t>=evalFrom&&p&&p.dc&&p.detail.blend?.calN>=40)results.push({x,p,actual:x.hg>x.ag?'1':x.hg===x.ag?'X':'2'});
+        if(x.t>=evalFrom&&p&&p.dc&&(!requireCalibration||p.detail.blend?.calN>=40))results.push({x,p,actual:x.hg>x.ag?'1':x.hg===x.ag?'X':'2'});
         pending.push({x,p});
     }
     flush(cutoff);
@@ -142,7 +142,7 @@ async function proTest(){
         const d=await callApi('model/history',{league,date});
         $('proStatus').textContent='Obliczanie modeli…';
         await new Promise(resolve=>setTimeout(resolve,25));
-        const w=proWalk(d.history,d.cutoff,d.cutoff-days*86400),n=w.results.length;
+        const w=proWalk(d.history,d.cutoff,d.cutoff-days*86400,true),n=w.results.length;
         $('proStatus').textContent=w.loaded+' zakończonych meczów w historii • '+n+' wspólnych prognoz w okresie oceny.';
         if(!n){$('proResults').innerHTML='<div class="card">Za mało danych do wspólnego porównania. Wybierz inną ligę lub okres.</div>';return;}
         const ms=Object.keys(proNames).map(k=>({key:k,...proMetrics(w.results,k)})).sort((a,b)=>a.log-b.log);
