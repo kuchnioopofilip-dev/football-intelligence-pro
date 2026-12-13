@@ -5,6 +5,7 @@ import hmac
 import time
 import threading
 import re
+import hashlib
 
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
@@ -607,6 +608,59 @@ def espn_analyze(league, fid, day, nh, na,
     )
 
 
+OPEN_LEAGUES = {
+    'eng.1':'en.1','eng.2':'en.2','esp.1':'es.1','ger.1':'de.1',
+    'ita.1':'it.1','fra.1':'fr.1','ned.1':'nl.1','por.1':'pt.1'
+}
+
+def open_id(value):
+    return int(hashlib.sha256(value.encode()).hexdigest()[:12],16)
+
+def open_matches(league, day):
+    if league not in OPEN_LEAGUES:
+        raise DataError('OpenFootball: wybierz jedną z ośmiu obsługiwanych lig.')
+    d = date.fromisoformat(day)
+    y = d.year if d.month >= 7 else d.year - 1
+    season = f'{y}-{(y+1)%100:02d}'
+    url = 'https://raw.githubusercontent.com/openfootball/football.json/master/' + season + '/' + OPEN_LEAGUES[league] + '.json'
+    with LOCK:
+        now = time.time()
+        item = CACHE.get(url)
+        if item and now-item[0] < 3600:
+            return item[1]
+        try:
+            with urlopen(Request(url,headers={'Accept':'application/json','User-Agent':'FootballIntelligencePRO/1.0'}),timeout=15) as response:
+                raw = json.load(response)
+        except (HTTPError,URLError,TimeoutError,ValueError):
+            raise DataError('OpenFootball: brak danych dla tego sezonu lub ligi.') from None
+        country,name = ESPN_LEAGUES[league]
+        out = []
+        for m in raw.get('matches',[]):
+            try:
+                day0 = date.fromisoformat(m['date'])
+                h,a = m['team1'],m['team2']
+                if not isinstance(h,str) or not isinstance(a,str):
+                    continue
+                ft = m.get('score',{}).get('ft')
+                complete = isinstance(ft,list) and len(ft)==2 and all(type(g) is int and g>=0 for g in ft)
+                ts = int(datetime.combine(day0,datetime.min.time(),tzinfo=timezone.utc).timestamp())
+                out.append({'fixture':{'id':open_id(league+'|'+day0.isoformat()+'|'+h+'|'+a),'date':day0.isoformat(),'timestamp':ts,'status':{'short':'FT' if complete else 'NS'}},'league':{'id':league,'name':name,'country':country},'teams':{'home':{'id':open_id(h),'name':h},'away':{'id':open_id(a),'name':a}},'goals':{'home':ft[0] if complete else None,'away':ft[1] if complete else None}})
+            except (KeyError,TypeError,ValueError,AttributeError):
+                continue
+        if not out:
+            raise DataError('OpenFootball: plik nie zawiera obsługiwanych spotkań.')
+        CACHE[url]=(now,out)
+        return out
+
+def open_analyze(league,fid,day,nh,na,vh,va):
+    matches=open_matches(league,day)
+    f=next((m for m in matches if m['fixture']['id']==fid and m['fixture']['date']==day),None)
+    if f is None:
+        raise DataError('OpenFootball: nie znaleziono meczu.')
+    d=analyze_match(f,matches,nh,na,vh,va,False,'OpenFootball')
+    d['warnings'].append('Źródło dostarcza wyniki i terminarze, nie strzały, kartki, rożne ani xG. Dane mogą być opóźnione.')
+    return d
+
 UI = '''
 <div class="card">
 <h2>Automatyczna analiza meczu</h2>
@@ -621,13 +675,14 @@ Brakujące statystyki nie są zastępowane zerami.
 <div>
 <label>Źródło danych</label>
 <select id="provider">
+<option value="open">OpenFootball — bez klucza</option>
 <option value="api">API-Football</option>
 <option value="espn">ESPN</option>
 </select>
 </div>
 
 <div>
-<label>Liga ESPN</label>
+<label>Liga (OpenFootball / ESPN)</label>
 <select id="espnLeague" disabled></select>
 </div>
 
@@ -760,9 +815,10 @@ function busy(on) {
     }
 
     $('espnLeague').disabled =
-        on || $('provider').value !== 'espn';
+        on || $('provider').value === 'api';
 
     if (!on) {
+        $('apiDetails').disabled = $('provider').value === 'open';
         $('apiAnalyze').disabled =
             !$('apiFixture').value;
     }
@@ -776,9 +832,14 @@ function resetProvider() {
     options('apiFixture',[]);
 
     $('espnLeague').disabled =
-        $('provider').value !== 'espn';
+        $('provider').value === 'api';
 
     $('apiAnalyze').disabled = true;
+    const isOpen = $('provider').value === 'open';
+    for (const opt of $('espnLeague').options) opt.disabled = isOpen && ['pol.1','uefa.champions'].includes(opt.value);
+    if ($('espnLeague').selectedOptions[0]?.disabled) $('espnLeague').value='eng.1';
+    $('apiDetails').disabled = isOpen;
+    $('apiDetails').checked = !isOpen;
 
     $('apiStatus').textContent =
         'Kliknij Pobierz mecze.';
@@ -885,7 +946,7 @@ $('apiAnalyze').onclick = async () => {
         $('baseH').value = d.baseH.toFixed(5);
         $('baseA').value = d.baseA.toFixed(5);
 
-        source = d.provider === 'ESPN'
+        source = d.provider === 'OpenFootball' ? 'open' : d.provider === 'ESPN'
             ? 'espn'
             : 'api';
 
@@ -931,7 +992,7 @@ def html():
 
     s = s.replace(
         ":'DANE WŁASNE — wprowadzone ręcznie, bez zewnętrznej weryfikacji.'",
-        ":source==='espn'?'DANE ESPN — historia ligowa. Braki pozostają puste.':source==='api'?'DANE API-FOOTBALL — historia ligowa. Braki pozostają puste.':'DANE WŁASNE — wprowadzone ręcznie, bez zewnętrznej weryfikacji.'"
+        ":source==='open'?'DANE OPENFOOTBALL — wyniki ligowe, brak szczegółowych statystyk.':source==='espn'?'DANE ESPN — historia ligowa. Braki pozostają puste.':source==='api'?'DANE API-FOOTBALL — historia ligowa. Braki pozostają puste.':'DANE WŁASNE — wprowadzone ręcznie, bez zewnętrznej weryfikacji.'"
     )
 
     s = s.replace(
@@ -1039,7 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
 
             provider = val('provider', 'api')
 
-            if provider not in ('api', 'espn'):
+            if provider not in ('api', 'espn', 'open'):
                 raise ValueError()
 
             if p.path == '/api/fixtures':
@@ -1048,7 +1109,9 @@ class Handler(BaseHTTPRequestHandler):
                     val('date')
                 ).isoformat()
 
-                if provider == 'espn':
+                if provider == 'open':
+                    matches = [m for m in open_matches(val('league'),d) if m['fixture']['date']==d]
+                elif provider == 'espn':
 
                     matches = espn_events(
                         val('league'),
@@ -1094,7 +1157,9 @@ class Handler(BaseHTTPRequestHandler):
 
                 details = val('details') == '1'
 
-                if provider == 'espn':
+                if provider == 'open':
+                    data = open_analyze(val('league'),fid,val('date'),nh,na,vh,va)
+                elif provider == 'espn':
 
                     data = espn_analyze(
                         val('league'),
