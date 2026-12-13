@@ -77,6 +77,7 @@ def fixture_info(f):
         'status': f['fixture']['status'].get('name',''),
         'league': f['league']['name'],
         'country': f['league']['country'],
+        'homeId': str(f['teams']['home']['id']), 'awayId': str(f['teams']['away']['id']),
         'home': f['teams']['home']['name'],
         'away': f['teams']['away']['name']
     }
@@ -469,6 +470,23 @@ def build_player_report(league,f,H,A,player_matches):
     return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future}
 
 
+def model_history_rows(past):
+    return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away']} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
+
+def model_history(league,day):
+    if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga.')
+    end=min(date.fromisoformat(day),datetime.now(WARSAW).date())
+    begin=end-timedelta(days=365)
+    cutoff=min(int(time.time()),int(datetime.combine(end+timedelta(days=1),datetime.min.time(),tzinfo=WARSAW).timestamp()))
+    raw={}
+    month=begin.replace(day=1)
+    while month<=end:
+        for m in espn_events(league,month.strftime('%Y%m')):
+            if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end and finished(m) and m['fixture']['timestamp']+3*3600<=cutoff:
+                raw[m['fixture']['id']]=m
+        month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
+    return {'history':model_history_rows(raw.values()),'cutoff':cutoff,'date':end.isoformat(),'provider':'ESPN'}
+
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
@@ -536,7 +554,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
-    return {'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    return {'modelHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
       'leagueN':len(past),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -769,6 +787,7 @@ def html():
     s=s.replace('<button data-tab="settings">Ustawienia / eksport</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="settings">Ustawienia / eksport</button>',1)
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="players">Zawodnicy</button><button data-tab="scanner">Skaner dnia</button><button data-tab="archive">Archiwum meczów</button>',1)
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="backtest">Skuteczność</button>',1)
+    s=s.replace('<button data-tab="backtest">Skuteczność</button>','<button data-tab="backtest">Skuteczność</button><button data-tab="models">Modele PRO</button>',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -777,11 +796,11 @@ def html():
     s=s.replace(";demo();",";$('status').textContent='Wybierz mecz i uruchom analizę.';",1)
     s=s.replace('<button id="demo">Załaduj fikcyjne dane demo</button>','<button id="demo" hidden></button>',1)
     s=s.replace('Dane nie są pobierane z internetu.','Historia jest pobierana z ESPN.')
-    s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; brak backtestingu.')
+    s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; test historyczny modeli w zakładce Modele PRO.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="models"></section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -872,6 +891,8 @@ class Handler(BaseHTTPRequestHandler):
             if p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
+            elif p.path=='/api/model/history':
+                data=model_history(league,date.fromisoformat(val('date')).isoformat())
             elif p.path=='/api/archive/day':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=archive_day(league,d,val('predict','1')=='1')
