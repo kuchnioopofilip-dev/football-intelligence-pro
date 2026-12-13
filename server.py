@@ -504,6 +504,57 @@ def model_details(league,ids,kind):
         result=list(pool.map(fetch,ids))
     return {'details':[x for x in result if x is not None],'requested':len(ids),'received':sum(x is not None for x in result)}
 
+def match_referee(data):
+    # Accept only explicitly identified main referees, not assistants/VAR.
+    candidates=[]
+    for group in ((data.get('gameInfo') or {}).get('officials'),(data.get('header') or {}).get('competitions')):
+        if not isinstance(group,list): continue
+        if group and isinstance(group[0],dict) and 'officials' in group[0]: group=group[0].get('officials') or []
+        for o in group:
+            if not isinstance(o,dict): continue
+            roles=[o.get('position'),o.get('type'),o.get('role')]
+            labels=[]
+            for role in roles:
+                if isinstance(role,dict): labels.extend(str(role.get(k,'')).strip().lower() for k in ('name','displayName','text','abbreviation'))
+                elif isinstance(role,str): labels.append(role.strip().lower())
+            if not any(x in ('referee','main referee','head referee','center referee','centre referee','ref') for x in labels): continue
+            if any('assistant' in x or 'video' in x or 'fourth' in x or 'var' in x for x in labels): continue
+            person=o.get('official') or o
+            name=person.get('displayName') or person.get('fullName') or person.get('name')
+            if isinstance(name,str) and name.strip(): candidates.append({'name':name.strip(),'id':str(person.get('id') or '')})
+    names={re.sub(r'\s+',' ',x['name']).casefold() for x in candidates}
+    return candidates[0] if len(names)==1 else None
+
+def same_referee(a,b):
+    if not a or not b: return False
+    if a['id'] and b['id']: return a['id']==b['id']
+    return re.sub(r'\s+',' ',a['name']).casefold()==re.sub(r'\s+',' ',b['name']).casefold()
+
+def referee_totals(stats,home,away):
+    result={}
+    for label,aliases in [('yellow',['Yellow Cards']),('red',['Red Cards','redCards']),('fouls',['Fouls Committed','Fouls','foulsCommitted']),('penalties',['Penalty Kicks Awarded','Penalties Awarded'])]:
+        vals=[]
+        for tid in (home,away):
+            row=stats.get(tid,{})
+            value=next((row[k] for k in aliases if k in row),None)
+            if isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value) and value>=0 and int(value)==value: vals.append(int(value))
+        if len(vals)==2: result[label]=sum(vals)
+    return result
+
+def match_context(league,f,past,stat,officials,h2h):
+    try: official=match_referee(espn(league,'summary',event=f['fixture']['id']))
+    except (DataError,TypeError,AttributeError,KeyError,ValueError): official=None
+    hrows=[]
+    for m in h2h:
+        mid=m['fixture']['id'];info=fixture_info(m)
+        hrows.append({'fixture':info,'totals':referee_totals(stat.get(mid,{}),m['teams']['home']['id'],m['teams']['away']['id'])|({'corners':sum(stat[mid][t]['Corner Kicks'] for t in (m['teams']['home']['id'],m['teams']['away']['id']))} if mid in stat and all('Corner Kicks' in stat[mid].get(t,{}) for t in (m['teams']['home']['id'],m['teams']['away']['id'])) else {})})
+    sample=[]
+    for m in sorted(past,key=lambda x:x['fixture']['timestamp'],reverse=True):
+        mid=m['fixture']['id']
+        if same_referee(official,officials.get(mid)):
+            sample.append({'fixture':fixture_info(m),'totals':referee_totals(stat.get(mid,{}),m['teams']['home']['id'],m['teams']['away']['id'])})
+    return {'h2h':hrows,'referee':official,'refereeHistory':sample,'officialsKnown':sum(x is not None for x in officials.values()),'summariesChecked':len(officials)}
+
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
@@ -526,7 +577,9 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     H=history(h,nh,vh); A=history(a,na,va)
     if not H or not A: raise DataError('ESPN: brak zakończonych meczów obu drużyn w wybranym zakresie.')
     stat={}; warnings=[]; player_matches={}
-    selected={m['fixture']['id']:m for m in H+A}
+    h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
+    selected={m['fixture']['id']:m for m in H+A+h2h}
+    officials={}
     ids=list(selected)
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
     def fetch(mid):
@@ -534,11 +587,11 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             data=espn(league,'summary',event=mid)
             try: players=summary_players(data)
             except (TypeError,AttributeError,KeyError,ValueError): players={}
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,None
-        except DataError as e: return mid,{},{},{},str(e)
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,match_referee(data),None
+        except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for mid,values,hp,players,error in pool.map(fetch,ids):
-            stat[mid]=values; halves[mid].update(hp); player_matches[mid]=players
+        for mid,values,hp,players,official,error in pool.map(fetch,ids):
+            stat[mid]=values; halves[mid].update(hp); player_matches[mid]=players; officials[mid]=official
             if error: warnings.append(error)
     def expanded(matches,team):
         result=[]
@@ -571,7 +624,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
-    return {'modelHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
       'leagueN':len(past),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -805,6 +858,7 @@ def html():
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="players">Zawodnicy</button><button data-tab="scanner">Skaner dnia</button><button data-tab="archive">Archiwum meczów</button>',1)
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="backtest">Skuteczność</button>',1)
     s=s.replace('<button data-tab="backtest">Skuteczność</button>','<button data-tab="backtest">Skuteczność</button><button data-tab="models">Modele PRO</button>',1)
+    s=s.replace('<button data-tab="models">Modele PRO</button>','<button data-tab="models">Modele PRO</button><button data-tab="context">H2H / Sędzia</button>',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -816,8 +870,8 @@ def html():
     s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; test historyczny modeli w zakładce Modele PRO.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="models"></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="models"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
