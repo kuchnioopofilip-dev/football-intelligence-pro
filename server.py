@@ -18,7 +18,7 @@ ESPN_LEAGUES={
  'eng.1':('Anglia','Premier League'),'eng.2':('Anglia','Championship'),
  'esp.1':('Hiszpania','La Liga'),'ger.1':('Niemcy','Bundesliga'),
  'ita.1':('Włochy','Serie A'),'fra.1':('Francja','Ligue 1'),
- 'ned.1':('Holandia','Eredivisie'),'por.1':('Portugalia','Primeira Liga'),'tur.1':('Turcja','Süper Lig'),
+ 'ned.1':('Holandia','Eredivisie'),'por.1':('Portugalia','Primeira Liga'),'tur.1':('Turcja','Süper Lig'),'ksa.1':('Arabia Saudyjska','Saudi Pro League'),
  'pol.1':('Polska','Ekstraklasa'),'uefa.champions':('Europa','Liga Mistrzów'),
  'uefa.europa':('Europa','Liga Europy'),'uefa.europa.conf':('Europa','Liga Konferencji')
 }
@@ -695,7 +695,7 @@ UI='''
 JS=r'''
 let apiFixtures=[],apiBusy=false,espnReport=null;
 $('apiDate').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const espnLeagues={'eng.1':'Premier League','eng.2':'Championship','esp.1':'La Liga','ger.1':'Bundesliga','ita.1':'Serie A','fra.1':'Ligue 1','ned.1':'Eredivisie','por.1':'Primeira Liga','tur.1':'Süper Lig (Turcja)','pol.1':'Ekstraklasa','uefa.champions':'Liga Mistrzów','uefa.europa':'Liga Europy','uefa.europa.conf':'Liga Konferencji'};
+const espnLeagues={'eng.1':'Premier League','eng.2':'Championship','esp.1':'La Liga','ger.1':'Bundesliga','ita.1':'Serie A','fra.1':'Ligue 1','ned.1':'Eredivisie','por.1':'Primeira Liga','tur.1':'Süper Lig (Turcja)','ksa.1':'Saudi Pro League (Arabia Saudyjska)','pol.1':'Ekstraklasa','uefa.champions':'Liga Mistrzów','uefa.europa':'Liga Europy','uefa.europa.conf':'Liga Konferencji'};
 for(const [id,name] of Object.entries(espnLeagues)) $('espnLeague').add(new Option(name,id));
 async function callApi(path,params){
     const r=await fetch('/api/'+path+'?'+new URLSearchParams(params),{cache:'no-store'});
