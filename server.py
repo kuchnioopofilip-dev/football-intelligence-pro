@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 
+import nba
+
 PASSWORD=os.environ.get('APP_PASSWORD','')
 WARSAW=ZoneInfo('Europe/Warsaw')
 LOCK=threading.Lock()
@@ -859,6 +861,7 @@ def html():
     s=s.replace('<button data-tab="archive">Archiwum meczów</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="backtest">Skuteczność</button>',1)
     s=s.replace('<button data-tab="backtest">Skuteczność</button>','<button data-tab="backtest">Skuteczność</button><button data-tab="models">Modele PRO</button>',1)
     s=s.replace('<button data-tab="models">Modele PRO</button>','<button data-tab="models">Modele PRO</button><button data-tab="context">H2H / Sędzia</button>',1)
+    s=s.replace('<button data-tab="analysis">','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="analysis">',1) if '<button data-tab="analysis">' in s else s.replace('<button data-tab="markets">','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="markets">',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -870,8 +873,8 @@ def html():
     s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; test historyczny modeli w zakładce Modele PRO.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="models"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -962,6 +965,12 @@ class Handler(BaseHTTPRequestHandler):
             if p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
+            elif p.path=='/api/nba/fixtures':
+                data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
+            elif p.path=='/api/nba/analysis':
+                n=int(val('n','10')); mid=val('id')
+                if not 5<=n<=30 or not mid.isdigit(): raise ValueError()
+                data=nba.analyze(date.fromisoformat(val('date')).isoformat(),mid,n)
             elif p.path=='/api/model/history':
                 data=model_history(league,date.fromisoformat(val('date')).isoformat())
             elif p.path=='/api/model/details':
@@ -986,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        except DataError as e:
+        except (DataError,nba.NBAError) as e:
 
             self.send(
                 400,
@@ -1031,4 +1040,5 @@ def startup_probe():
 
 if __name__=='__main__':
     threading.Thread(target=startup_probe,daemon=True).start()
+    threading.Thread(target=nba.probe,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
