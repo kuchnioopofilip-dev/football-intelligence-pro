@@ -70,6 +70,7 @@ function nbaRender(){
  $('nbaPeriod').onchange=()=>nbaPrediction(true);
  for(const id of ['nbaTotal','nbaSpread','nbaHomeLine','nbaAwayLine'])$(id).onchange=()=>nbaPrediction(false);
  nbaPrediction(true);nbaPlayersMount();
+ const jump=document.createElement('button');jump.className='primary';jump.textContent='Przejdź do statystyk zawodników NBA';jump.style.marginBottom='14px';jump.onclick=()=>$('nbaPlayerOutput').scrollIntoView({block:'start'});out.prepend(jump);
 }
 function nbaPrediction(reset){
  const [h,a]=nbaData.teams,period=$('nbaPeriod').value,p=nbaScope(h.history,a.history,period);
@@ -95,32 +96,84 @@ function nbaPrediction(reset){
  }
  $('nbaPrediction').innerHTML=html+'<p class="muted">Linie muszą kończyć się na ,5 (bez zwrotów). Brak prognozy oznacza niewystarczającą próbę lub nieprawidłową linię.</p>';
 }
+
+Object.assign(nbaLabels,{PRA:'Punkty + zbiórki + asysty (PRA)',PR:'Punkty + zbiórki',PA:'Punkty + asysty',RA:'Zbiórki + asysty',STOCKS:'Przechwyty + bloki',DD:'Double-double',TD:'Triple-double',FGP:'Skuteczność z gry (%)','3PP':'Skuteczność trójek (%)',FTP:'Skuteczność wolnych (%)'});
+const nbaCoreStats=['PTS','REB','AST','PRA','3PTMade','MIN','STL','BLK','TO','PF','DD','TD'];
+const nbaPercentStats=new Set(['FGP','3PP','FTP']);
+const nbaBinaryStats=new Set(['DD','TD']);
+function nbaPlayerEstimate(rows,key,line){
+ const values=rows.map(r=>r.stats?.[key]).filter(Number.isFinite),m=nbaMean(values);
+ if(!Number.isFinite(line)||m.n<5||nbaPercentStats.has(key)||!Number.isInteger(line-.5))return null;
+ const hits=values.filter(v=>v>line).length;
+ // Empirical binary probability, smoothed to avoid artificial certainty.
+ if(nbaBinaryStats.has(key))return {p:(hits+1)/(m.n+2),model:'Częstość wygładzona',n:m.n};
+ if(values.every(v=>Number.isInteger(v)&&v>=0)&&m.mean<=10&&m.mean>0){
+    try{const p=nb(m.mean,m.variance);return {p:p.reduce((s,v,i)=>s+(i>line?v:0),0),model:m.variance>m.mean?'Ujemny dwumianowy':'Poisson',n:m.n};}catch(e){}
+ }
+ if(!(m.variance>0))return {p:(hits+1)/(m.n+2),model:'Częstość wygładzona',n:m.n};
+ return {p:nbaOver({mean:m.mean,sd:Math.sqrt(m.variance)},line),model:'Normalny (przybliżenie)',n:m.n};
+}
 function nbaPlayersMount(){
  const d=nbaData,el=$('nbaPlayerOutput');
- el.innerHTML='<div class="card"><h2>Zawodnicy NBA</h2><p class="muted">Zawodnicy z potwierdzonych wcześniejszych występów, nie potwierdzony skład przyszłego meczu. Prognoza warunkowa na występ.</p><div class="grid"><div><label>Drużyna</label><select id="nbaPlayerTeam"></select></div><div><label>Zawodnik</label><select id="nbaPlayer"></select></div><div><label>Statystyka</label><select id="nbaPlayerStat"></select></div><div><label>Linia</label><input id="nbaPlayerLine" type="number" step="1"></div></div><div id="nbaPlayerStats"></div></div>';
+ el.innerHTML='<div class="card"><h2>Zawodnicy NBA — obie drużyny</h2><p class="muted">ESPN: tylko potwierdzone występy sprzed analizowanego meczu. Kadra klubowa, jeśli dostępna, nie jest gwarancją gry. Brak danych oznacza „—”.</p><div class="grid"><div><label>Zakres występów</label><select id="nbaPlayerN"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option><option value="20">20</option><option value="30">30</option></select></div><div><label>Miejsce</label><select id="nbaPlayerVenue"><option value="all">Wszystkie</option><option value="H">Home</option><option value="A">Away</option></select></div><div><label>Szukaj zawodnika</label><input id="nbaPlayerSearch" placeholder="Nazwisko"></div><div><label>Sortuj według średniej</label><select id="nbaPlayerSort"></select></div></div><details><summary>Wybierz kolumny tabeli</summary><div id="nbaPlayerColumns" class="grid"></div></details><div id="nbaRosterTables"></div></div><div class="card" id="nbaPlayerDetailCard"><h2>Analiza indywidualna</h2><div class="grid"><div><label>Drużyna</label><select id="nbaPlayerTeam"></select></div><div><label>Zawodnik</label><select id="nbaPlayer"></select></div><div><label>Statystyka</label><select id="nbaPlayerStat"></select></div><div><label>Linia (np. 24,5)</label><input id="nbaPlayerLine" type="number" step="1"></div></div><div id="nbaPlayerStats"></div></div>';
+ const allKeys=[...new Set(d.teams.flatMap(t=>t.players.flatMap(p=>p.history.flatMap(r=>Object.keys(r.stats||{})))))].sort((a,b)=>(nbaCoreStats.indexOf(a)<0?999:nbaCoreStats.indexOf(a))-(nbaCoreStats.indexOf(b)<0?999:nbaCoreStats.indexOf(b))||a.localeCompare(b));
+ let cols=allKeys.filter(k=>nbaCoreStats.slice(0,6).includes(k));
+ if(!cols.length)cols=allKeys.slice(0,5);
+ for(const k of allKeys){
+   $('nbaPlayerSort').add(new Option(nbaLabels[k]||k,k));
+   const lab=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.checked=cols.includes(k);cb.style.cssText='width:18px;margin-right:8px;vertical-align:middle';lab.append(cb,document.createTextNode(nbaLabels[k]||k));$('nbaPlayerColumns').append(lab);
+   cb.onchange=()=>{cols=allKeys.filter(x=>x===k?cb.checked:cols.includes(x));tables();};
+ }
+ if(allKeys.includes('PTS'))$('nbaPlayerSort').value='PTS';
  for(const t of d.teams)$('nbaPlayerTeam').add(new Option(t.name,t.id));
  function team(){return d.teams.find(t=>t.id===$('nbaPlayerTeam').value);}
  function player(){return team()?.players.find(p=>p.id===$('nbaPlayer').value);}
+ function rows(p){return (p?.history||[]).filter(r=>$('nbaPlayerVenue').value==='all'||r.venue===$('nbaPlayerVenue').value).slice(0,Number($('nbaPlayerN').value));}
+ function average(p,k){return nbaMean(rows(p).map(r=>r.stats?.[k])).mean;}
+ function tables(){
+  const target=$('nbaRosterTables');target.replaceChildren();const sort=$('nbaPlayerSort').value,search=$('nbaPlayerSearch').value.toLocaleLowerCase('pl');
+  for(const t of d.teams){
+   const wrap=document.createElement('div');wrap.className='tablewrap';
+   const list=t.players.filter(p=>p.name.toLocaleLowerCase('pl').includes(search)).sort((a,b)=>(average(b,sort)??-Infinity)-(average(a,sort)??-Infinity)||a.name.localeCompare(b.name));
+   const h=document.createElement('h3');h.style.marginTop='16px';h.textContent=t.name+' — '+list.length+' zawodników';target.append(h);
+   wrap.innerHTML='<table><tr><th>Zawodnik</th><th>Wyst.</th>'+cols.map(k=>'<th title="'+esc(nbaLabels[k]||k)+'">'+esc(k)+'</th>').join('')+'</tr>'+list.map(p=>'<tr><td><button class="nba-player-open" type="button" data-team="'+esc(t.id)+'" data-player="'+esc(p.id)+'" style="text-align:left;padding:5px 8px">'+esc(p.name)+(p.position?' ('+esc(p.position)+')':'')+'</button><br><small>'+ (p.inRoster?'Kadra ESPN':t.rosterAvailable?'Poza potwierdzoną kadrą / historia':'Historia')+'</small></td><td>'+rows(p).length+'</td>'+cols.map(k=>'<td>'+nbaNum(average(p,k))+'</td>').join('')+'</tr>').join('')+'</table>';
+   if(!list.length)wrap.innerHTML='<p class="muted">Brak zawodników w tym zakresie.</p>';
+   target.append(wrap);
+   wrap.querySelectorAll('.nba-player-open').forEach(b=>b.onclick=()=>{$('nbaPlayerTeam').value=b.dataset.team;chooseTeam();$('nbaPlayer').value=b.dataset.player;choosePlayer();$('nbaPlayerDetailCard').scrollIntoView({block:'start'});});
+  }
+ }
  function chooseTeam(){
   $('nbaPlayer').replaceChildren();for(const p of team()?.players||[])$('nbaPlayer').add(new Option(p.name+' ('+p.history.length+' wyst.)',p.id));choosePlayer();
  }
  function choosePlayer(){
-  const p=player(),keys=[...new Set((p?.history||[]).flatMap(r=>Object.keys(r.stats)))].sort((a,b)=>(a==='PTS'?-1:b==='PTS'?1:0)||a.localeCompare(b));
-  $('nbaPlayerStat').replaceChildren();for(const k of keys)$('nbaPlayerStat').add(new Option(nbaLabels[k]||k,k));draw(true);
+  const p=player(),keys=allKeys.filter(k=>p?.history.some(r=>Number.isFinite(r.stats?.[k])));
+  const previous=$('nbaPlayerStat').value;
+  $('nbaPlayerStat').replaceChildren();for(const k of keys)$('nbaPlayerStat').add(new Option(nbaLabels[k]||k,k));
+  if(keys.includes(previous))$('nbaPlayerStat').value=previous;else if(keys.includes('PTS'))$('nbaPlayerStat').value='PTS';draw(true);
  }
  function draw(reset){
   const p=player(),key=$('nbaPlayerStat').value,out=$('nbaPlayerStats');
-  if(!p||!key){out.textContent='Brak potwierdzonych statystyk zawodników w historii.';return;}
-  const values=p.history.map(r=>r.stats[key]).filter(Number.isFinite),m=nbaMean(values);
-  if(reset)$('nbaPlayerLine').value=m.n?Math.floor(m.mean)+.5:'';
+  if(!p||!key){out.textContent='Brak potwierdzonych statystyk wybranego zawodnika.';return;}
+  const rr=rows(p),values=rr.map(r=>r.stats?.[key]).filter(Number.isFinite),m=nbaMean(values);
+  if(reset)$('nbaPlayerLine').value=nbaBinaryStats.has(key)?.5:m.n?Math.floor(m.mean)+.5:'';
   const l=Number($('nbaPlayerLine').value),lineOk=$('nbaPlayerLine').value!==''&&Number.isInteger(l-.5);
-  const pred=m.n>=5&&m.variance>0&&lineOk?nbaOver({mean:m.mean,sd:Math.sqrt(m.variance)},l):null;
-  let html='<h3>'+esc(p.name)+' — '+esc(nbaLabels[key]||key)+'</h3><div class="grid">'+metric('Średnia',nbaNum(m.mean))+metric('Próba',m.n+' / '+p.history.length)+metric('Powyżej linii',Number.isFinite(pred)?pct(pred):'—')+metric('Poniżej linii',Number.isFinite(pred)?pct(1-pred):'—')+'</div>';
+  const pred=lineOk?nbaPlayerEstimate(rr,key,l):null;
+  const last5=nbaMean(rr.slice(0,5).map(r=>r.stats?.[key])),minutes=nbaMean(rr.map(r=>r.stats?.MIN));
+  const paired=rr.filter(r=>Number.isFinite(r.stats?.[key])&&Number.isFinite(r.stats?.MIN)&&r.stats.MIN>0);
+  const rate=paired.length&&!nbaPercentStats.has(key)&&!nbaBinaryStats.has(key)&&key!=='MIN'&&key!=='+/-'?36*paired.reduce((s,r)=>s+r.stats[key],0)/paired.reduce((s,r)=>s+r.stats.MIN,0):null;
+  let html='<h3>'+esc(p.name)+' — '+esc(nbaLabels[key]||key)+'</h3><div class="grid">'+metric('Średnia',nbaNum(m.mean))+metric('Ostatnie 5',nbaNum(last5.mean))+metric('Odchylenie SD',nbaNum(m.variance===null?null:Math.sqrt(m.variance)))+metric('Próba',m.n+' / '+rr.length)+metric('Średnie minuty',nbaNum(minutes.mean))+metric('Na 36 minut',nbaNum(rate))+metric('Powyżej linii',pred?pct(pred.p):'—')+metric('Poniżej linii',pred?pct(1-pred.p):'—')+'</div>';
   if(lineOk&&m.n)html+=pair('Historycznie powyżej',pct(values.filter(v=>v>l).length/m.n));
-  html+='<p class="muted">Przybliżony model normalny na podstawie minimum 5 obserwacji i niezerowej wariancji; bez korekty rywala, minut i składu.</p><div class="tablewrap"><table><tr><th>Data</th><th>Rywal</th><th>'+esc(nbaLabels[key]||key)+'</th></tr>'+p.history.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.opponent)+'</td><td>'+nbaNum(r.stats[key])+'</td></tr>').join('')+'</table></div>';
-  out.innerHTML=html;
+  html+='<p class="muted">'+(pred?'Model: '+esc(pred.model)+'. ':'Brak modelu lub minimum 5 obserwacji nieosiągnięte. ')+'Prognozy warunkowe na występ; bez korekty rywala i przyszłych minut. Skuteczność rzutów to średnia meczowa, nie ważona liczbą prób. Na 36 minut tylko z obserwacji z potwierdzonymi minutami.</p>';
+  if(m.n&&values.every(x=>x>=0)){
+   const max=Math.max(1,...values,lineOk?l:0);html+='<h3>Forma — od najstarszego występu</h3><div style="overflow-x:auto"><div style="display:flex;align-items:flex-end;gap:6px;min-width:'+Math.max(280,rr.length*46)+'px">';
+   for(const r of rr.slice().reverse()){const v=r.stats?.[key];html+='<div title="'+esc(r.opponent+' '+r.date)+'" style="flex:1;min-width:40px;text-align:center"><strong>'+nbaNum(v)+'</strong><div style="height:110px;position:relative;display:flex;align-items:flex-end;justify-content:center">'+(lineOk&&l>=0?'<span style="position:absolute;bottom:'+100*l/max+'%;width:100%;border-top:1px dashed #eab308"></span>':'')+'<span style="width:60%;height:'+(Number.isFinite(v)?Math.max(1,100*v/max):0)+'%;background:'+(lineOk&&v>l?'#4ce1b3':lineOk&&v<l?'#e26d74':'#77aaff')+';border-radius:3px"></span></div><small>'+esc(r.date.slice(5))+'</small></div>';}
+   html+='</div></div><p class="muted">Zielony: powyżej linii; czerwony: poniżej; żółta linia: próg.</p>';
+  }
+  html+='<div class="tablewrap"><table><tr><th>Data</th><th>Rywal</th><th>H/A</th><th>Minuty</th><th>'+esc(nbaLabels[key]||key)+'</th></tr>'+rr.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.opponent)+'</td><td>'+esc(r.venue||'—')+'</td><td>'+nbaNum(r.stats?.MIN)+'</td><td>'+nbaNum(r.stats?.[key])+'</td></tr>').join('')+'</table></div>';out.innerHTML=html;
  }
- $('nbaPlayerTeam').onchange=chooseTeam;$('nbaPlayer').onchange=choosePlayer;$('nbaPlayerStat').onchange=()=>draw(true);$('nbaPlayerLine').onchange=()=>draw(false);chooseTeam();
+ $('nbaPlayerTeam').onchange=chooseTeam;$('nbaPlayer').onchange=choosePlayer;$('nbaPlayerStat').onchange=()=>draw(true);$('nbaPlayerLine').onchange=()=>draw(false);
+ for(const id of ['nbaPlayerN','nbaPlayerVenue'])$(id).onchange=()=>{tables();draw(true);};
+ $('nbaPlayerSearch').oninput=tables;$('nbaPlayerSort').onchange=tables;tables();chooseTeam();
 }
 $('nbaLoad').onclick=nbaLoad;$('nbaDate').onchange=nbaLoad;$('nbaAnalyze').onclick=nbaAnalyze;
 $('nbaFixture').onchange=()=>{++nbaAnalysisSeq;nbaClear();$('nbaAnalyze').disabled=false;};
