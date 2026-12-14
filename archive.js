@@ -45,6 +45,7 @@ function archiveSnapshot(d,model,halves,at,kind,params){
     if(kind==='detailed'){
         o.extra=d.extra||[];
         o.countMarkets=[];
+        try{o.corners=cornerForecast(model);}catch(e){/* no sufficient data */}
         for(const [name,kf,ka,lines] of [
             ['Rzuty rożne','cf','ca',[5.5,7.5,8.5,9.5,10.5,11.5,12.5]],
             ['Żółte kartki','yf','ya',[1.5,2.5,3.5,4.5,5.5,6.5]],
@@ -103,6 +104,10 @@ function archiveDetails(key){
         html+=pair('BTTS – tak',archivePct(p.btts))+pair('BTTS – nie',archivePct(1-p.btts));
         html+='<h3>Powyżej / poniżej liczby goli</h3><table><tr><th>Linia</th><th>Powyżej</th><th>Poniżej</th></tr>'+Object.entries(p.totals).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+archivePct(v)+'</td><td>'+archivePct(1-v)+'</td></tr>').join('')+'</table>';
         html+='<h3>Dokładne wyniki — 20 najwyższych prawdopodobieństw</h3>'+p.scores.map(([k,v])=>pair(esc(k)+(f.score&&k===f.score.join(':')?' ✓':''),archivePct(v))).join('');
+        if(p.corners){
+            const c=p.corners;
+            html+='<h3>Rzuty rożne — zapisana predykcja</h3>'+pair('λ gospodarzy',fmt(c.lambdaH))+pair('λ gości',fmt(c.lambdaA))+pair('λ łącznie',fmt(c.lambdaTotal))+pair('Gospodarze więcej',archivePct(c.home))+pair('Tyle samo',archivePct(c.draw))+pair('Goście więcej',archivePct(c.away));
+        }
         if(Array.isArray(p.countMarkets)&&p.countMarkets.length){
             html+='<h3>Pozostałe rynki — zapisane szanse</h3>'+p.countMarkets.map(m=>'<h4>'+esc(m.name)+'</h4><table><tr><th>Linia łączna</th><th>Powyżej</th><th>Poniżej</th></tr>'+m.totals.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+archivePct(v)+'</td><td>'+archivePct(1-v)+'</td></tr>').join('')+'</table>').join('');
         }
