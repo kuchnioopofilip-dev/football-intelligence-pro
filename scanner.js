@@ -10,10 +10,10 @@ const scannerMatchMarkets=[
  ['btts','Obie drużyny strzelą','choice',['Tak','Nie']],['btts1','BTTS I połowa','choice',['Tak','Nie']],['btts2','BTTS II połowa','choice',['Tak','Nie']],
  ['goals','Gole w meczu','line',2.5],['goals1','Gole I połowa','line',.5],['goals2','Gole II połowa','line',.5],
  ['score','Dokładny wynik','score','1:0'],
- ['corners','Rzuty rożne','line',8.5],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
+ ['corners','Rzuty rożne','line',8.5],['corner1x2','Kto wykona więcej rożnych (1X2)','choice',['1','X','2']],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
 ];
 const scannerPlayerMarkets=playerMarkets.map(([k,n,lines])=>[k,n,'line',lines[0]]);
-const scannerAdvanced=new Set(['corners','cards','shots']);
+const scannerAdvanced=new Set(['corners','corner1x2','cards','shots']);
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
@@ -71,6 +71,9 @@ function scanProbability(c,d,m){
         const [i,j]=c.score.split(':').map(Number);p=(m.hp[i]||0)*(m.ap[j]||0);
     }else if(k==='goals'){
         p=m.prob(x=>x.i+x.j>c.line);if(c.direction==='under')p=1-p;
+    }else if(k==='corner1x2'){
+        const r=cornerForecast(m);
+        observations=r.n;p={'1':r.home,'X':r.draw,'2':r.away}[c.choice];model=r.modelH+' / '+r.modelA;
     }else if(scannerAdvanced.has(k)){
         const [kf,ka]=({corners:['cf','ca'],cards:['yf','ya'],shots:['sf','sa']})[k];
         observations=Math.min(stat(m.h,kf).n,stat(m.h,ka).n,stat(m.a,kf).n,stat(m.a,ka).n);
