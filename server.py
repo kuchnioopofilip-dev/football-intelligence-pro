@@ -702,7 +702,10 @@ async function callApi(path,params){
     const d=await r.json();if(!r.ok)throw Error(d.error||'Błąd serwera');return d;
 }
 function clearAnalysis(){
-    M=null;espnReport=null;
+    M=null;espnReport=null;source='manual';
+    $('baseH').value=$('baseA').value=$('xw').value='';
+    $('modelDataStatus').textContent='Wybierz mecz i uruchom analizę. Średnie i udział xG uzupełnią się automatycznie.';
+    $('update').disabled=true;
     if(typeof renderPlayers==='function')renderPlayers(null);
     $('home').value=$('away').value=$('histH').value=$('histA').value='';
     for(const id of ['summary','heat','scores','stats','marketTable','custom','mc','err','dataErr','espnExtra','halfOutput']) $(id).innerHTML='';
@@ -744,8 +747,14 @@ $('apiAnalyze').onclick=async()=>{
         $('home').value=d.fixture.home;$('away').value=d.fixture.away;
         $('histH').value=d.h.join('\n');$('histA').value=d.a.join('\n');
         $('baseH').value=d.baseH.toFixed(5);$('baseA').value=d.baseA.toFixed(5);
+        const histories=[parse(d.h.join('\n')),parse(d.a.join('\n'))];
+        const coverage=histories.flatMap(rows=>['xg','xa'].map(k=>({n:rows.filter(r=>Number.isFinite(r[k])).length,total:rows.length})));
+        const useXg=coverage.every(v=>v.n>=3&&v.n>=Math.ceil(v.total*.5));
+        $('xw').value=useXg?'0.5':'0';
+        $('modelDataStatus').textContent='Średnie z ESPN: '+d.leagueN+' zakończonych spotkań ligi przed analizowanym meczem. '+(useXg?'xG używane (waga 50%).':'xG wyłączone: brak wystarczającej próby. Model wykorzystuje rzeczywiste bramki.')+' Pokrycie xG / xGA (gospodarze, goście): '+coverage.map(v=>v.n+'/'+v.total).join(', ')+'.';
         source='espn';espnReport=d;
         if(!recalc())throw Error($('err').textContent);
+        $('update').disabled=false;
         renderExtra(d);
         if(typeof renderPlayers==='function')renderPlayers(d.players);
         const halfSnapshot=renderHalves(d);
@@ -843,6 +852,10 @@ for(const id of ['nh','na','vh','va'])$(id).onchange=selectedFixture;
 $('calculate').style.display='none';
 $('espnLeague').onchange=loadFixtures;$('apiDate').onchange=loadFixtures;
 $('apiFixture').onchange=selectedFixture;$('apiLoad').onclick=loadFixtures;
+$('update').onclick=()=>{
+    if(!espnReport)return;
+    if(recalc())renderHalves(espnReport);
+};
 loadFixtures();
 '''
 
@@ -870,7 +883,11 @@ def html():
     s=s.replace(";demo();",";$('status').textContent='Wybierz mecz i uruchom analizę.';",1)
     s=s.replace('<button id="demo">Załaduj fikcyjne dane demo</button>','<button id="demo" hidden></button>',1)
     s=s.replace('Dane nie są pobierane z internetu.','Historia jest pobierana z ESPN.')
-    s=s.replace('Brak automatycznej integracji API i backtestingu w wersji Lite.','Integracja ESPN; test historyczny modeli w zakładce Modele PRO.')
+    s=s.replace('id="baseH" value="1.5"','id="baseH" readonly placeholder="Automatycznie z ESPN"')
+    s=s.replace('id="baseA" value="1.2"','id="baseA" readonly placeholder="Automatycznie z ESPN"')
+    s=s.replace('id="xw" value="0.5"','id="xw" readonly placeholder="Automatycznie"')
+    s=s.replace('Udział xG (0–1)','Automatyczny udział xG (0–1)')
+    s=s.replace('Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.','<span id="modelDataStatus">Wybierz mecz i uruchom analizę. Średnie oraz udział xG są automatyczne.</span><br>Okres półtrwania 8 i regresja 3 to domyślne parametry modelu; ich zmiana jest opcjonalna. Nie są statystykami ESPN. Nie trzeba uzupełniać żadnych pól ręcznie.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
