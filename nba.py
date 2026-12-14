@@ -14,7 +14,7 @@ LOCK=threading.Lock()
 class NBAError(Exception): pass
 
 def fetch(endpoint,**params):
-    if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/schedule',endpoint):
+    if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/(schedule|roster)',endpoint):
         raise ValueError('Endpoint NBA')
     url=BASE+endpoint+'?'+urlencode(params)
     now=time.time()
@@ -136,14 +136,42 @@ def summary_stats(d):
             for p in group.get('athletes') or []:
                 a=p.get('athlete') or {}; aid=str(a.get('id') or '')
                 vals=p.get('stats') or []
-                if not aid.isdigit() or p.get('didNotPlay') is True or p.get('active') is False or not isinstance(vals,list) or len(vals)!=len(labels): continue
+                if not aid.isdigit() or p.get('didNotPlay') is True or not isinstance(vals,list) or len(vals)!=len(labels): continue
                 stats={}
                 for k,v in zip(labels,vals):
                     if isinstance(k,str): stats.update(stats_value(k.upper(),v))
                 if not isinstance(stats.get('MIN'),(int,float)) or stats['MIN']<=0: continue
-                entry=result.setdefault(aid,{'id':aid,'name':a.get('displayName') or a.get('fullName') or aid,'stats':{}})
+                entry=result.setdefault(aid,{'id':aid,'name':a.get('displayName') or a.get('fullName') or aid,'position':(a.get('position') or {}).get('abbreviation',''),'starter':p.get('starter') if isinstance(p.get('starter'),bool) else None,'stats':{}})
                 entry['stats'].update(stats)
+    for rows in players.values():
+        for p in rows.values():
+            st=p['stats']
+            for key,parts in [('PRA',('PTS','REB','AST')),('PR',('PTS','REB')),('PA',('PTS','AST')),('RA',('REB','AST')),('STOCKS',('STL','BLK'))]:
+                if all(isinstance(st.get(k),(int,float)) and st[k]>=0 for k in parts): st[key]=sum(st[k] for k in parts)
+            for key,made,attempts in [('FGP','FGMade','FGAttempted'),('3PP','3PTMade','3PTAttempted'),('FTP','FTMade','FTAttempted')]:
+                if all(isinstance(st.get(k),(int,float)) for k in (made,attempts)) and 0<=st[made]<=st[attempts] and st[attempts]>0: st[key]=100*st[made]/st[attempts]
+            keys=('PTS','REB','AST','STL','BLK')
+            if all(isinstance(st.get(k),(int,float)) and st[k]>=0 for k in keys):
+                n=sum(st[k]>=10 for k in keys)
+                st['DD']=int(n>=2);st['TD']=int(n>=3)
     return teams,players
+
+def roster(team):
+    d=fetch('teams/'+team+'/roster')
+    out={}
+    def visit(items):
+        if not isinstance(items,list): return
+        for a in items:
+            if not isinstance(a,dict): continue
+            if 'items' in a: visit(a['items'])
+            elif 'athletes' in a: visit(a['athletes'])
+            else:
+                x=a.get('athlete') or a
+                aid=str(x.get('id') or '')
+                if aid.isdigit():
+                    out[aid]={'id':aid,'name':x.get('displayName') or x.get('fullName') or aid,'position':(x.get('position') or {}).get('abbreviation',''),'history':[],'inRoster':True}
+    visit(d.get('athletes') or [])
+    return out
 
 def analyze(day,mid,n):
     match=next((x for x in fixtures(day) if x['id']==mid),None)
@@ -176,10 +204,18 @@ def analyze(day,mid,n):
               'qFor':q['home' if own==0 else 'away'] if q else None,'qAgainst':q['away' if own==0 else 'home'] if q else None,
               'kickoff':x['kickoff']})
             for aid,v in p.get(tid,{}).items():
-                row=catalog.setdefault(aid,{'id':aid,'name':v['name'],'history':[]})
-                row['history'].append({'date':x['date'],'opponent':history[-1]['opponent'],'stats':v['stats']})
-        teams.append({'id':tid,'name':match['home'] if tid==tids[0] else match['away'],'history':history,
-           'players':sorted(catalog.values(),key=lambda p:(-len(p['history']),p['name']))})
+                row=catalog.setdefault(aid,{'id':aid,'name':v['name'],'position':v.get('position',''),'history':[],'inRoster':False})
+                row['history'].append({'date':x['date'],'opponent':history[-1]['opponent'],'venue':history[-1]['venue'],'starter':v.get('starter'),'stats':v['stats']})
+        current={}
+        if match['kickoff']>int(time.time()):
+            try: current=roster(tid)
+            except (NBAError,TypeError,AttributeError,ValueError): warnings.append('NBA: kadra '+tid+' niedostępna.')
+        for aid,p in current.items():
+            row=catalog.setdefault(aid,p)
+            row['inRoster']=True
+            if p.get('position'): row['position']=p['position']
+        teams.append({'id':tid,'name':match['home'] if tid==tids[0] else match['away'],'history':history,'rosterAvailable':bool(current),
+           'players':sorted(catalog.values(),key=lambda p:(not p.get('inRoster'),-len(p['history']),p['name']))})
     return {'fixture':match,'teams':teams,'requested':len(matches),'summaryCovered':sum(bool(t or p) for t,p in details.values()),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','cutoff':cutoff}
 
 def probe():
