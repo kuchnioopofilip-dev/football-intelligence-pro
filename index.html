@@ -28,7 +28,7 @@ function choose(r,v,n){return r.filter(x=>v==='all'||x.v===v).slice(0,n==='all'?
 const strengthTiers={'eng.1':1,'eng.2':2,'eng.3':3,'eng.4':4,'esp.1':1,'esp.2':2,'ita.1':1,'ita.2':2};
 const strengthCups=new Set(['eng.league_cup','esp.copa_del_rey','ita.coppa_italia']);
 const strengthClamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-function strengthState(cross=false){return {cross,teams:new Map(),n:0,sumH:0,sumA:0,byId:new Map()};}
+function strengthState(cross=false){return {cross,teams:new Map(),n:0,sumH:0,sumA:0,byId:new Map(),competitions:new Map()};}
 function strengthTeam(st,id){id=String(id);if(!st.teams.has(id))st.teams.set(id,{rating:1500,tier:null,n:0,af:0,df:0,rows:[]});return st.teams.get(id);}
 function strengthTier(st,id,competition){
  const t=strengthTeam(st,id),level=st.cross?strengthTiers[competition]:null;
@@ -44,11 +44,14 @@ function strengthProfile(st,id){
 }
 function strengthBefore(st,x){
  strengthTier(st,x.h,x.competition);strengthTier(st,x.a,x.competition);
- return {h:strengthProfile(st,x.h),a:strengthProfile(st,x.a)};
+ const c=st.competitions.get(x.competition);
+ const bh=c?.n>=20&&c.sumH>0?c.sumH/c.n:st.n>=20&&st.sumH>0?st.sumH/st.n:null;
+ const ba=c?.n>=20&&c.sumA>0?c.sumA/c.n:st.n>=20&&st.sumA>0?st.sumA/st.n:null;
+ return {h:strengthProfile(st,x.h),a:strengthProfile(st,x.a),bh,ba};
 }
 function strengthObserve(st,x,pre){
  const h=strengthTeam(st,x.h),a=strengthTeam(st,x.a);
- const bh=st.n>=20&&st.sumH>0?st.sumH/st.n:null,ba=st.n>=20&&st.sumA>0?st.sumA/st.n:null;
+ const {bh,ba}=pre;
  const expectation=1/(1+10**((pre.a.rating-pre.h.rating-65)/400));
  const delta=20*((x.hg>x.ag?1:x.hg===x.ag?.5:0)-expectation);
  h.rating+=delta;a.rating-=delta;
@@ -63,6 +66,7 @@ function strengthObserve(st,x,pre){
  a.rows.unshift({v:'A',gf:x.ag,ga:x.hg,xg:null,xa:null,_strength:pre.h});
  if(h.rows.length>30)h.rows.pop();if(a.rows.length>30)a.rows.pop();
  st.n++;st.sumH+=x.hg;st.sumA+=x.ag;
+ const c=st.competitions.get(x.competition)||{n:0,sumH:0,sumA:0};c.n++;c.sumH+=x.hg;c.sumA+=x.ag;st.competitions.set(x.competition,c);
 }
 function strengthWalk(history,cutoff,cross,onBefore=null){
  const st=strengthState(cross),pending=[],seen=new Set();let head=0;
