@@ -479,7 +479,7 @@ def build_player_report(league,f,H,A,player_matches):
 
 
 def model_history_rows(past):
-    return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away'],'ht':[m['halves']['home'][0],m['halves']['away'][0]] if set(m.get('halves',{}))=={'home','away'} else None} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
+    return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away'],'competition':m['league']['id'],'ht':[m['halves']['home'][0],m['halves']['away'][0]] if set(m.get('halves',{}))=={'home','away'} else None} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
 
 def model_history(league,day):
     if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga.')
@@ -494,6 +494,13 @@ def model_history(league,day):
                 raw[m['fixture']['id']]=m
         month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
     return {'history':model_history_rows(raw.values()),'cutoff':cutoff,'date':end.isoformat(),'provider':'ESPN'}
+
+def strength_history(league,day):
+    if league not in CUP_HISTORY: return model_history(league,day)
+    end=min(date.fromisoformat(day),datetime.now(WARSAW).date())
+    cutoff=min(int(time.time()),int(datetime.combine(end+timedelta(days=1),datetime.min.time(),tzinfo=WARSAW).timestamp()))
+    past,base,baseline,warnings=cup_history_pool(league,cutoff)
+    return {'history':model_history_rows(past),'cutoff':cutoff,'date':end.isoformat(),'provider':'ESPN','warnings':warnings}
 
 def model_details(league,ids,kind):
     if league not in ESPN_LEAGUES or kind not in ('team','player') or not 1<=len(ids)<=12: raise ValueError()
@@ -655,7 +662,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             for k,side0 in [(own,side),(other,opp)]:
                 if side0 in hp:
                     k['Goals 1H'],k['Goals 2H']=hp[side0]
-            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'venue':'H' if side=='home' else 'A','own':own,'opp':other})
+            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
     keys=sorted({k for x in eh+ea for side in ('own','opp') for k in x[side]})
@@ -674,7 +681,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
-    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows([m for m in past if m['league']['id']==league]),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows([m for m in past if m['league']['id']==league]),'strengthHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),
       'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1],'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -722,15 +729,16 @@ def archive_day(league,day,with_predictions=True):
             for bucket,s in [(own,side),(other,opp)]:
                 if s in m.get('halves',{}):
                     bucket['Goals 1H'],bucket['Goals 2H']=m['halves'][s]
-            result.append({'own':own,'opp':other})
+            result.append({'id':m['fixture']['id'],'opponentId':str(m['teams'][opp]['id']),'own':own,'opp':other})
         return result
+    strength_rows=model_history_rows(past)
     by_id={m['fixture']['id']:m for m in upcoming}
     for item in result:
         f=by_id.get(item['fixture']['id'])
         if not f or f['fixture']['timestamp']<=int(time.time()): continue
         h=f['teams']['home']['id']; a=f['teams']['away']['id']; H=history(h); A=history(a)
         if len(H)<3 or len(A)<3: continue
-        item['data']={'fixture':item['fixture'],'historyH':expanded(H,h),'historyA':expanded(A,a),'halfLeague':{'n':len(league_halves),'sides':league_split},
+        item['data']={'fixture':item['fixture'],'strengthHistory':strength_rows,'historyH':expanded(H,h),'historyA':expanded(A,a),'halfLeague':{'n':len(league_halves),'sides':league_split},
             'h':[row(m,h,{}) for m in H],'a':[row(m,a,{}) for m in A],
             'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1]}
     return {'matches':result,'generatedAt':int(time.time()),'warning':''}
@@ -1043,6 +1051,8 @@ class Handler(BaseHTTPRequestHandler):
                 n=int(val('n','10')); mid=val('id')
                 if not 5<=n<=30 or not mid.isdigit(): raise ValueError()
                 data=nba.analyze(date.fromisoformat(val('date')).isoformat(),mid,n)
+            elif p.path=='/api/strength/history':
+                data=strength_history(league,date.fromisoformat(val('date')).isoformat())
             elif p.path=='/api/model/history':
                 data=model_history(league,date.fromisoformat(val('date')).isoformat())
             elif p.path=='/api/model/details':
