@@ -1099,6 +1099,11 @@ def cup_probe():
         try:
             rows=day_matches(league,day)
             print(f'Cup ESPN test: {league} {day} fixtures={len(rows)}',flush=True)
+            if league=='ita.coppa_italia':
+                target=next((x for x in rows if 'bologna' in x['teams']['home']['name'].lower() and 'palermo' in x['teams']['away']['name'].lower()),None)
+                if target:
+                    d=espn_analyze(league,target['fixture']['id'],day,10,10,'all','all')
+                    print(f"Cup analysis test: Bologna-Palermo H={len(d['h'])} A={len(d['a'])} detailed={d['covered']}/{d['requested']} baseline={d['baselineName']} players={sum(len(t['players']) for t in d['players']['teams'])}",flush=True)
         except Exception as e:
             print(f'Cup ESPN test: {league} {e}',flush=True)
 
