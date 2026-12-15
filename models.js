@@ -113,7 +113,7 @@ function proMetrics(results,key){
     return {n,brier:brier/n,log:log/n,hit:hits/n,confidence:confidence/n};
 }
 const proSection=$('models');
-proSection.innerHTML='<div class="card"><h2>Modele PRO</h2><p class="muted">Porównanie niezależnych modeli bramkowych i rankingu siły. Eksperymentalne; główna analiza i zapisane prognozy pozostają bez zmian.</p><div id="proMatch"></div></div><div class="card"><h3>Test historyczny — walk-forward</h3><p class="muted">Każdy mecz prognozowany na podstawie wcześniejszych wyników ESPN. Minimum 50 meczów ligi, 5 na każdą drużynę, 30 wcześniejszych prognoz do dopasowania Dixon-Coles oraz 40 prognoz mieszanki przed oceną kalibracji. Wszystkie modele oceniane na identycznych meczach.</p><div class="grid"><div><label>Liga</label><select id="proLeague"></select></div><div><label>Data końcowa</label><input id="proDate" type="date"></div><div><label>Okres oceny</label><select id="proDays"><option value="30">30 dni</option><option value="60">60 dni</option><option value="90" selected>90 dni</option><option value="180">180 dni</option></select></div></div><button id="proRun" class="primary">Uruchom test historyczny</button><p class="muted" id="proStatus" role="status"></p></div><div id="proResults"></div>';
+proSection.innerHTML='<div class="card"><h2>Modele PRO</h2><p class="muted">Porównanie niezależnych modeli bramkowych i rankingu siły. Modele porównawcze; główna analiza korzysta niezależnie z korekty SOS, gdy dostępna. Zapisane wcześniejsze prognozy pozostają bez zmian.</p><div id="proMatch"></div></div><div class="card"><h3>Test historyczny — walk-forward</h3><p class="muted">Każdy mecz prognozowany na podstawie wcześniejszych wyników ESPN. Minimum 50 meczów ligi, 5 na każdą drużynę, 30 wcześniejszych prognoz do dopasowania Dixon-Coles oraz 40 prognoz mieszanki przed oceną kalibracji. Wszystkie modele oceniane na identycznych meczach.</p><div class="grid"><div><label>Liga</label><select id="proLeague"></select></div><div><label>Data końcowa</label><input id="proDate" type="date"></div><div><label>Okres oceny</label><select id="proDays"><option value="30">30 dni</option><option value="60">60 dni</option><option value="90" selected>90 dni</option><option value="180">180 dni</option></select></div></div><button id="proRun" class="primary">Uruchom test historyczny</button><p class="muted" id="proStatus" role="status"></p></div><div id="proResults"></div>';
 for(const [id,n] of Object.entries(espnLeagues))$('proLeague').add(new Option(n,id));
 $('proDate').value=archiveToday();$('proDate').max=archiveToday();
 function proMatchRender(){
@@ -152,3 +152,44 @@ async function proTest(){
 }
 $('proRun').onclick=proTest;
 document.querySelector('[data-tab="models"]').addEventListener('click',proMatchRender);
+
+/* Same-match walk-forward comparison: raw Poisson versus strength-adjusted Poisson. */
+const strengthTestCard=document.createElement('div');strengthTestCard.className='card';
+strengthTestCard.innerHTML='<h3>Backtest siły rywali (SOS)</h3><p class="muted">Porównanie 1X2 i błędów prognoz bramek. Używa ligi, daty i okresu oceny wybranych powyżej. W pucharach historia obejmuje ligi krajowe, ale ocena dotyczy tylko wybranego pucharu. Wyniki dostępne dopiero po wcześniejszych meczach, bez informacji z przyszłości.</p><button id="strengthTestRun" class="primary">Porównaj z modelem bez korekty</button><p class="muted" id="strengthTestStatus" role="status"></p><div id="strengthTestResults"></div>';
+proSection.append(strengthTestCard);
+function strengthTest(history,cutoff,evalFrom,league){
+ const cross=strengthCups.has(league),fallback={'eng.league_cup':'eng.1','esp.copa_del_rey':'esp.1','ita.coppa_italia':'ita.1'};
+ const totals={raw:{brier:0,log:0,hit:0,mae:0},adjusted:{brier:0,log:0,hit:0,mae:0}};let n=0,skipped=0;
+ function add(k,m,x){
+   const p=[m.home,m.draw,m.away],actual=x.hg>x.ag?0:x.hg===x.ag?1:2,t=totals[k];
+   t.brier+=p.reduce((s,v,i)=>s+(v-(i===actual?1:0))**2,0);
+   t.log-=Math.log(Math.max(1e-15,p[actual]));t.hit+=p.indexOf(Math.max(...p))===actual?1:0;
+   t.mae+=(Math.abs(m.lh-x.hg)+Math.abs(m.la-x.ag))/2;
+ }
+ strengthWalk(history,cutoff,cross,(st,x,pre)=>{
+  if(x.t<evalFrom||x.competition!==league)return;
+  const c=st.competitions.get(league),base=c?.n>=10?c:cross?st.competitions.get(fallback[league]):c;
+  const H=strengthTeam(st,x.h).rows.slice(0,10),A=strengthTeam(st,x.a).rows.slice(0,10);
+  const meta=strengthMeta(H,A,pre.h,pre.a,cross);
+  if(!base||base.n<10||base.sumH<=0||base.sumA<=0||H.length<5||A.length<5||!meta.active){skipped++;return;}
+  const opt={bh:base.sumH/base.n,ba:base.sumA/base.n,w:0,half:8,s:3};
+  try{
+   const raw=make(H.map(({_strength,...r})=>r),A.map(({_strength,...r})=>r),opt);
+   const adj=make(H,A,{...opt,strength:meta});
+   add('raw',raw,x);add('adjusted',adj,x);n++;
+  }catch(e){skipped++;}
+ });
+ return {n,skipped,models:Object.fromEntries(Object.entries(totals).map(([k,t])=>[k,Object.fromEntries(Object.entries(t).map(([m,v])=>[m,n?v/n:null]))]))};
+}
+$('strengthTestRun').onclick=async()=>{
+ const b=$('strengthTestRun'),out=$('strengthTestResults'),status=$('strengthTestStatus');b.disabled=true;out.replaceChildren();status.textContent='Pobieranie historii ESPN…';
+ try{
+  const league=$('proLeague').value,date=$('proDate').value,days=Number($('proDays').value);
+  if(!date||date>archiveToday())throw Error('Wybierz prawidłową datę.');
+  const d=await callApi('strength/history',{league,date});
+  const r=strengthTest(d.history,d.cutoff,d.cutoff-days*86400,league);
+  status.textContent='Wspólna próba: '+r.n+' • pominięte przez niewystarczającą historię: '+r.skipped+'. '+(d.warnings||[]).join(' ');
+  if(!r.n){out.textContent='Za mało danych do porównania na identycznej próbie.';return;}
+  out.innerHTML=Object.entries(r.models).map(([k,m])=>'<div class="card"><h3>'+(k==='raw'?'Poisson — bez korekty':'Poisson + SOS / Elo')+'</h3><div class="grid">'+metric('Trafność 1X2',pct(m.hit))+metric('Brier',m.brier.toFixed(4))+metric('Log loss',m.log.toFixed(4))+metric('MAE bramek',m.mae.toFixed(3))+'</div></div>').join('')+'<p class="muted">Niższe Brier, log loss i MAE są lepsze. Porównanie dotyczy goli i 1X2 (bez xG), nie rożnych i strzałów. '+(r.n<50?'Mała próba — wnioski niepewne. ':'')+'Korekta jest eksperymentalna; wynik nie gwarantuje przewagi.</p>';
+ }catch(e){status.textContent=e.message;}finally{b.disabled=false;}
+};
