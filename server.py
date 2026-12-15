@@ -25,6 +25,9 @@ ESPN_LEAGUES={
  'eng.league_cup':('Anglia','Carabao Cup (EFL Cup)'),
  'ita.coppa_italia':('Włochy','Coppa Italia')
 }
+# Internal ESPN competitions used for cup form, not separate UI options.
+ESPN_LEAGUES.update({'ita.2':('Włochy','Serie B'),'esp.2':('Hiszpania','La Liga 2'),'eng.3':('Anglia','League One'),'eng.4':('Anglia','League Two')})
+CUP_HISTORY={'ita.coppa_italia':('ita.1','ita.2'),'esp.copa_del_rey':('esp.1','esp.2'),'eng.league_cup':('eng.1','eng.2','eng.3','eng.4')}
 class DataError(Exception): pass
 
 def espn(league,endpoint,**params):
@@ -560,28 +563,68 @@ def match_context(league,f,past,stat,officials,h2h):
             sample.append({'fixture':fixture_info(m),'totals':referee_totals(stat.get(mid,{}),m['teams']['home']['id'],m['teams']['away']['id'])})
     return {'h2h':hrows,'referee':official,'refereeHistory':sample,'officialsKnown':sum(x is not None for x in officials.values()),'summariesChecked':len(officials)}
 
+def cup_history_pool(league,cutoff):
+    end=datetime.fromtimestamp(cutoff,WARSAW).date()
+    begin=end-timedelta(days=365)
+    sources=(league,)+CUP_HISTORY[league]
+    months=[]
+    month=begin.replace(day=1)
+    while month<=end:
+        months.append(month.strftime('%Y%m'))
+        month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
+    def collect(task):
+        comp,m=task
+        try:
+            rows=espn_events(comp,m)
+            return comp,[x for x in rows if finished(x) and x['fixture']['timestamp']+3*3600<=cutoff and begin<=datetime.fromtimestamp(x['fixture']['timestamp'],WARSAW).date()<=end],None
+        except DataError as e: return comp,[],comp+': '+str(e)
+    pools={k:{} for k in sources}; warnings=[]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for comp,rows,error in pool.map(collect,[(c,m) for c in sources for m in months]):
+            for x in rows: pools[comp][x['fixture']['id']]=x
+            if error: warnings.append(error)
+    all_rows={}
+    for comp in sources:
+        all_rows.update(pools[comp])
+    base=list(pools[league].values())
+    baseline=league
+    if len(base)<10:
+        baseline=CUP_HISTORY[league][0]
+        base=list(pools[baseline].values())
+    return list(all_rows.values()),base,baseline,list(dict.fromkeys(warnings))
+
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
     cutoff=min(f['fixture']['timestamp'],int(time.time()))
-    end=datetime.fromtimestamp(cutoff,WARSAW).date()
-    begin=end-timedelta(days=365)
-    raw={}
-    month=begin.replace(day=1)
-    while month<=end:
-        for m in espn_events(league,month.strftime('%Y%m')):
-            if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end:
-                raw[m['fixture']['id']]=m
-        month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
-    # Conservative cutoff for previous results: never include games with a later kickoff.
-    past=[m for m in raw.values() if finished(m) and m['fixture']['timestamp']+3*3600<=cutoff]
-    if len(past)<10: raise DataError('ESPN: za mało zakończonych spotkań w historii tej ligi (minimum 10).')
+    history_warnings=[]
+    baseline=league
+    if league in CUP_HISTORY:
+        past,base_past,baseline,history_warnings=cup_history_pool(league,cutoff)
+    else:
+        end=datetime.fromtimestamp(cutoff,WARSAW).date()
+        begin=end-timedelta(days=365)
+        raw={}
+        month=begin.replace(day=1)
+        while month<=end:
+            for m in espn_events(league,month.strftime('%Y%m')):
+                if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end:
+                    raw[m['fixture']['id']]=m
+            month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
+        # Conservative cutoff for previous results: never include games with a later kickoff.
+        past=[m for m in raw.values() if finished(m) and m['fixture']['timestamp']+3*3600<=cutoff]
+        if len(past)<10: raise DataError('ESPN: za mało zakończonych spotkań w historii tej ligi (minimum 10).')
+        base_past=past
+    if len(base_past)<10: raise DataError('ESPN: za mało potwierdzonych wyników do średniej odniesienia (minimum 10).')
     def history(team,n,venue):
         return sorted([m for m in past if any(m['teams'][s]['id']==team and venue in ('all',v) for s,v in [('home','H'),('away','A')])],key=lambda m:m['fixture']['timestamp'],reverse=True)[:n]
     h=f['teams']['home']['id']; a=f['teams']['away']['id']
     H=history(h,nh,vh); A=history(a,na,va)
-    if not H or not A: raise DataError('ESPN: brak zakończonych meczów obu drużyn w wybranym zakresie.')
-    stat={}; warnings=[]; player_matches={}
+    if not H or not A: raise DataError('ESPN: brak historii jednej z drużyn w dostępnych ligach i pucharze. Gospodarze: '+str(len(H))+', goście: '+str(len(A))+'.')
+    if league in CUP_HISTORY and min(len(H),len(A))<3: raise DataError('ESPN: za mało potwierdzonych spotkań do prognozy pucharowej (minimum 3 na drużynę).')
+    stat={}; warnings=list(history_warnings); player_matches={}
+    if league in CUP_HISTORY:
+        warnings.append('Historia pucharowa uzupełniona ligami krajowymi ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
     h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
     selected={m['fixture']['id']:m for m in H+A+h2h}
     officials={}
@@ -589,10 +632,12 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
     def fetch(mid):
         try:
-            data=espn(league,'summary',event=mid)
+            data=espn(selected[mid]['league']['id'],'summary',event=mid)
             try: players=summary_players(data)
             except (TypeError,AttributeError,KeyError,ValueError): players={}
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,match_referee(data),None
+            try: official=match_referee(data)
+            except (TypeError,AttributeError,KeyError,ValueError): official=None
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,official,None
         except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
         for mid,values,hp,players,official,error in pool.map(fetch,ids):
@@ -610,7 +655,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             for k,side0 in [(own,side),(other,opp)]:
                 if side0 in hp:
                     k['Goals 1H'],k['Goals 2H']=hp[side0]
-            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'venue':'H' if side=='home' else 'A','own':own,'opp':other})
+            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
     keys=sorted({k for x in eh+ea for side in ('own','opp') for k in x[side]})
@@ -622,17 +667,17 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
                 vals=[x[side][k] for x in rows if k in x[side]]
                 item[name+side]={'n':len(vals),'mean':sum(vals)/len(vals) if vals else None}
         extra.append(item)
-    league_halves=[m['halves'] for m in past if set(m.get('halves',{}))=={'home','away'}]
+    league_halves=[m['halves'] for m in base_past if set(m.get('halves',{}))=={'home','away'}]
     league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
     try:
         player_report=build_player_report(league,f,H,A,player_matches)
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
-    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows([m for m in past if m['league']['id']==league]),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
-      'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),
-      'leagueN':len(past),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
+      'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),
+      'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1],'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
       'historyH':eh,'historyA':ea,'covered':sum(bool(stat.get(mid)) for mid in ids),'requested':len(ids)}
 
 
@@ -643,22 +688,29 @@ def archive_day(league,day,with_predictions=True):
     result=[{'fixture':fixture_info(f),'leagueId':league} for f in matches]
     if not with_predictions or not upcoming:
         return {'matches':result,'generatedAt':now,'warning':''}
-    raw={}
-    end=datetime.fromtimestamp(now,WARSAW).date()
-    begin=end-timedelta(days=365)
-    month=begin.replace(day=1)
-    try:
-        while month<=end:
-            for m in espn_events(league,month.strftime('%Y%m')):
-                if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end:
-                    raw[m['fixture']['id']]=m
-            month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
-    except DataError as e:
-        return {'matches':result,'generatedAt':int(time.time()),'warning':'Historia: '+str(e)}
-    past=[m for m in raw.values() if finished(m) and m['fixture']['timestamp']+3*3600<=now]
-    if len(past)<10:
-        return {'matches':result,'generatedAt':int(time.time()),'warning':'Za mało zakończonych spotkań ligi.'}
-    league_halves=[m['halves'] for m in past if set(m.get('halves',{}))=={'home','away'}]
+    baseline=league
+    if league in CUP_HISTORY:
+        past,base_past,baseline,history_warnings=cup_history_pool(league,now)
+    else:
+        raw={}
+        end=datetime.fromtimestamp(now,WARSAW).date()
+        begin=end-timedelta(days=365)
+        month=begin.replace(day=1)
+        try:
+            while month<=end:
+                for m in espn_events(league,month.strftime('%Y%m')):
+                    if begin<=datetime.fromtimestamp(m['fixture']['timestamp'],WARSAW).date()<=end:
+                        raw[m['fixture']['id']]=m
+                month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
+        except DataError as e:
+            return {'matches':result,'generatedAt':int(time.time()),'warning':'Historia: '+str(e)}
+        past=[m for m in raw.values() if finished(m) and m['fixture']['timestamp']+3*3600<=now]
+        if len(past)<10:
+            return {'matches':result,'generatedAt':int(time.time()),'warning':'Za mało zakończonych spotkań ligi.'}
+        base_past=past
+    if len(base_past)<10:
+        return {'matches':result,'generatedAt':int(time.time()),'warning':'Za mało zakończonych spotkań do średniej odniesienia.'}
+    league_halves=[m['halves'] for m in base_past if set(m.get('halves',{}))=={'home','away'}]
     league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
     def history(team):
         return sorted([m for m in past if any(m['teams'][s]['id']==team for s in ('home','away'))],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
@@ -680,7 +732,7 @@ def archive_day(league,day,with_predictions=True):
         if len(H)<3 or len(A)<3: continue
         item['data']={'fixture':item['fixture'],'historyH':expanded(H,h),'historyA':expanded(A,a),'halfLeague':{'n':len(league_halves),'sides':league_split},
             'h':[row(m,h,{}) for m in H],'a':[row(m,a,{}) for m in A],
-            'baseH':sum(m['goals']['home'] for m in past)/len(past),'baseA':sum(m['goals']['away'] for m in past)/len(past),'leagueN':len(past)}
+            'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1]}
     return {'matches':result,'generatedAt':int(time.time()),'warning':''}
 
 UI='''
@@ -754,7 +806,7 @@ $('apiAnalyze').onclick=async()=>{
         const coverage=histories.flatMap(rows=>['xg','xa'].map(k=>({n:rows.filter(r=>Number.isFinite(r[k])).length,total:rows.length})));
         const useXg=coverage.every(v=>v.n>=3&&v.n>=Math.ceil(v.total*.5));
         $('xw').value=useXg?'0.5':'0';
-        $('modelDataStatus').textContent='Średnie z ESPN: '+d.leagueN+' zakończonych spotkań ligi przed analizowanym meczem. '+(useXg?'xG używane (waga 50%).':'xG wyłączone: brak wystarczającej próby. Model wykorzystuje rzeczywiste bramki.')+' Pokrycie xG / xGA (gospodarze, goście): '+coverage.map(v=>v.n+'/'+v.total).join(', ')+'.';
+        $('modelDataStatus').textContent='Średnie z ESPN: '+d.leagueN+' zakończonych spotkań ('+(d.baselineName||d.fixture.league)+') przed analizowanym meczem. '+(useXg?'xG używane (waga 50%).':'xG wyłączone: brak wystarczającej próby. Model wykorzystuje rzeczywiste bramki.')+' Pokrycie xG / xGA (gospodarze, goście): '+coverage.map(v=>v.n+'/'+v.total).join(', ')+'.';
         source='espn';espnReport=d;
         if(!recalc())throw Error($('err').textContent);
         $('update').disabled=false;
@@ -762,7 +814,7 @@ $('apiAnalyze').onclick=async()=>{
         if(typeof renderPlayers==='function')renderPlayers(d.players);
         const halfSnapshot=renderHalves(d);
         if(typeof archiveSaveDetailed==='function') archiveSaveDetailed(d,M,halfSnapshot).catch(e=>console.warn('Archiwum:',e.message));
-        $('apiStatus').textContent='ESPN: '+d.h.length+' / '+d.a.length+' meczów; statystyki szczegółowe: '+d.covered+'/'+d.requested+'. Średnie ligowe: '+d.leagueN+' wyników. '+d.warnings.join(' ');
+        $('apiStatus').textContent='ESPN: '+d.h.length+' / '+d.a.length+' meczów; statystyki szczegółowe: '+d.covered+'/'+d.requested+'. Średnia odniesienia: '+d.leagueN+' wyników ('+(d.baselineName||d.fixture.league)+'). '+d.warnings.join(' ');
     }catch(e){$('apiStatus').textContent=e.message;}
     finally{busy(false);}
 };
