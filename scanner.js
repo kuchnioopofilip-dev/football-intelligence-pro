@@ -60,11 +60,11 @@ function scanModel(d){
     if(!(d.baseH>0&&d.baseA>0))return null;
     const h=parse(d.h.join('\n')),a=parse(d.a.join('\n'));
     if(h.length<3||a.length<3)return null;
-    return make(h,a,{bh:d.baseH,ba:d.baseA,w:0,half:8,s:3});
+    return make(h,a,{strength:strengthPrepare(d,h,a),bh:d.baseH,ba:d.baseA,w:0,half:8,s:3});
 }
 function scanProbability(c,d,m){
     const n=Math.min(m.h.length,m.a.length),k=c.key;
-    let p=null,observations=n,model='Poisson';
+    let p=null,observations=n,model=m.strength?.active?'Poisson + SOS':'Poisson';
     if(k==='1x2')p={'1':m.home,'X':m.draw,'2':m.away}[c.choice];
     else if(k==='btts')p=c.choice==='Tak'?m.btts:1-m.btts;
     else if(k==='score'){
@@ -93,7 +93,7 @@ function scanProbability(c,d,m){
             if(c.direction==='under')p=1-p;
         }
     }
-    return Number.isFinite(p)?{p:Math.max(0,Math.min(1,p)),n:observations,model}:null;
+    return Number.isFinite(p)?{p:Math.max(0,Math.min(1,p)),n:observations,model:model+(m.strength?.active&&['corners','corner1x2','shots'].includes(k)?' + SOS':'')}:null;
 }
 function scanAddMatch(c,d,league){
     if(!scanUpcoming(d.fixture))return false;
