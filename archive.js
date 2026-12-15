@@ -37,7 +37,7 @@ async function archiveMerge(item,snapshot=null,kind='basic'){
 }
 function archiveSnapshot(d,model,halves,at,kind,params){
     if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff||Date.now()/1000>=d.fixture.kickoff)return null;
-    const o={at,kind,modelVersion:'2026-12-13-v1',params,lambdaH:model.lh,lambdaA:model.la,
+    const o={at,kind,modelVersion:model.strength?.active?'2026-12-15-sos-v1':'2026-12-13-v1',strength:model.strength||null,params,lambdaH:model.lh,lambdaA:model.la,
         oneXTwo:{'1':model.home,'X':model.draw,'2':model.away},btts:model.btts,
         totals:Object.fromEntries([.5,1.5,2.5,3.5,4.5,5.5].map(k=>[k,model.prob(c=>c.i+c.j>k)])),
         scores:model.cells.slice().sort((x,y)=>y.p-x.p).slice(0,20).map(c=>[c.i+':'+c.j,c.p]),
@@ -73,7 +73,7 @@ function archiveBasic(item,at){
     const h=parse(d.h.join('\n')),a=parse(d.a.join('\n'));
     const params={bh:d.baseH,ba:d.baseA,w:0,half:8,s:3};
     if(!(params.bh>0&&params.ba>0))return null;
-    const m=make(h,a,params);
+    const m=make(h,a,{...params,strength:strengthPrepare(d,h,a)});
     const halves=renderHalves(d,m,8,false);
     return archiveSnapshot(d,m,halves,at,'basic',{lastMatches:10,venue:'all',halfLife:8,shrink:3,xgWeight:0});
 }
