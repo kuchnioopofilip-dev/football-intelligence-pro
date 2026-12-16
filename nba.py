@@ -218,6 +218,26 @@ def analyze(day,mid,n):
            'players':sorted(catalog.values(),key=lambda p:(not p.get('inRoster'),-len(p['history']),p['name']))})
     return {'fixture':match,'teams':teams,'requested':len(matches),'summaryCovered':sum(bool(t or p) for t,p in details.values()),'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','cutoff':cutoff}
 
+
+def history(day,days):
+    if not 30<=days<=120: raise ValueError('Zakres NBA 30–120 dni.')
+    end=min(date.fromisoformat(day),datetime.now(WARSAW).date())
+    begin=end-timedelta(days=days-1)
+    cutoff=min(int(time.time()),int(datetime.combine(end+timedelta(days=1),datetime.min.time(),tzinfo=WARSAW).timestamp()))
+    dates=[begin+timedelta(days=i) for i in range(-1,days+1)]
+    def collect(d):
+        try:
+            rows=fetch('scoreboard',dates=d.strftime('%Y%m%d'),limit=1000).get('events')
+            if not isinstance(rows,list): return [],d.isoformat()+': brak listy ESPN'
+            return [x for e in rows if (x:=event(e)) and x['finished'] and x['kickoff']+14400<=cutoff and begin.isoformat()<=x['date']<=end.isoformat()],None
+        except NBAError as e: return [],d.isoformat()+': '+str(e)
+    found={};warnings=[]
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for rows,warning in pool.map(collect,dates):
+            for x in rows: found[x['id']]=x
+            if warning: warnings.append(warning)
+    return {'matches':sorted(found.values(),key=lambda x:x['kickoff']),'cutoff':cutoff,'days':days,'warnings':warnings,'provider':'ESPN'}
+
 def probe():
     try:
         rows=fixtures(datetime.now(WARSAW).date().isoformat())
