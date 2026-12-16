@@ -72,7 +72,7 @@ function routeApply(m,d,opt,league){
  m.goalModel=routeNames[fallback];
  // The benchmark matches the default goal-only form model; do not claim
  // validation for different user settings, venue restrictions or xG.
- if(opt.w!==0||opt.half!==8||opt.s!==3||!m.strength?.active||!opt.defaultHistory){m.goalPolicy={reason:'Inny zakres lub xG — model podstawowy'};return m;}
+ if(opt.w!==0||opt.half!==8||opt.s!==3||!m.strength?.active||!opt.defaultHistory||m.h.length<5||m.a.length<5){m.goalPolicy={reason:'Inny zakres lub xG — model podstawowy'};return m;}
  try{
   const policy=routePolicy(d,league);if(!policy)return m;
   m.goalPolicy=policy;
@@ -157,10 +157,11 @@ function routeCountPolicy(history,cutoff,league,key,fullHistory,useSOS){
  return routeChoose(rows,['poisson','adaptive'],'adaptive',40,30);
 }
 const routeCountCache=new Map();
-function routeAttachCounts(m,d,league){
+function routeAttachCounts(m,d,league,defaultHistory=true){
  try{
   if(!league)return m;
   routeRemember(d,league);
+  if(!defaultHistory)return m;
   const cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000),rows=Object.values(routeData[league]||{}),full=d.strengthHistory||[];
   const eligible=rows.filter(x=>x.t+10800<=cutoff),key=league+'|'+full.length+'|'+full.at(-1)?.id+'|'+eligible.length+'|'+eligible.reduce((a,x)=>a+Object.keys(x.stats||{}).length,0)+'|'+Boolean(m.strength?.active);
   if(!routeCountCache.has(key)){
@@ -217,7 +218,7 @@ function routeSummary(m){
  let info='Model bramek: '+esc(m.goalModel||'Poisson')+'. ';
  if(p?.validated)info+='Automatyczna weryfikacja historyczna: '+p.train+' meczów do wyboru, '+p.test+' do kontroli. '+esc(p.reason)+'.';
  else info+='Dotychczasowy model — brak porównywalnej próby kontrolnej lub ustawienia poza zakresem walidacji.';
- const extra=Object.entries(m.countPolicies||{}).map(([k,v])=>({name:{cf:'Rożne',yf:'Kartki',sf:'Strzały'}[k],v})).map(({name,v})=>name+': '+routeNames[v.key]+(v.validated?' (kontrola '+v.test+')':' (bez potwierdzonej przewagi)')).join(' · ');
+ const extra=Object.entries(m.countPolicies||{}).map(([k,v])=>({name:{cf:'Rożne',yf:'Kartki',sf:'Strzały'}[k],v})).map(({name,v})=>name+': '+routeNames[v.key]+(v.validated?' (kontrola '+v.test+')':' (domyślny)')).join(' · ');
  return '<p class="muted">'+info+(extra?'<br>'+esc(extra):'')+'</p>';
 }
 /* Hide diagnostics, not the underlying code; this is UI simplification, not access control. */
@@ -226,8 +227,8 @@ function routeDiagnostics(){
  const button=document.querySelector('[data-tab="models"]');if(button)button.hidden=!debug;
  const adv=document.querySelector('[data-tab="advanced"]');if(adv)adv.textContent=debug?'Silnik PRO+':'Analiza rozszerzona';
  const test=$('advRun')?.closest('.card');if(test)test.hidden=!debug;
- const table=$('nbpTest')?.parentElement;
  // NBA controls are kept in place; only football lab is hidden.
+ if(!debug){const h=$('advanced')?.querySelector('h2');if(h)h.textContent='Analiza rozszerzona';const note=h?.nextElementSibling;if(note)note.textContent='Dodatkowe statystyki, forma, czas bramek i porównanie zawodników. Dane ESPN.';}
  if(!debug){const st=document.createElement('style');st.textContent='nav button[hidden],#advanced .card[hidden]{display:none!important}';document.head.append(st);}
 }
 routeDiagnostics();
