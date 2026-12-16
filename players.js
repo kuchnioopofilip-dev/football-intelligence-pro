@@ -147,7 +147,7 @@ function playerForecastRows(rows,keys,team=null,player=null){
     const result=[];
     for(const [key,name,lines] of playerMarkets){
         if(!keys.includes(key))continue;
-        const pred=playerPredict(rows,key,player&&playerPrefs.opponent?playerContext(team,player,key):null);
+        const ctx=player&&playerPrefs.opponent?playerContext(team,player,key):null;const pred=typeof routePlayerPredict==='function'?routePlayerPredict(rows,key,ctx):playerPredict(rows,key,ctx);
         if(!pred)continue;
         for(const line of lines){
             const over=pred.p.reduce((s,x,i)=>s+(i>line?x:0),0);
