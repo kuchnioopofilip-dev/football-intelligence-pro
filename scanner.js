@@ -60,11 +60,11 @@ function scanModel(d){
     if(!(d.baseH>0&&d.baseA>0))return null;
     const h=parse(d.h.join('\n')),a=parse(d.a.join('\n'));
     if(h.length<3||a.length<3)return null;
-    return make(h,a,{strength:strengthPrepare(d,h,a),bh:d.baseH,ba:d.baseA,w:0,half:8,s:3});
+    const opt={strength:strengthPrepare(d,h,a),bh:d.baseH,ba:d.baseA,w:0,half:8,s:3,defaultHistory:true};const m=make(h,a,opt);return typeof routeApply==='function'?routeAttachCounts(routeApply(m,d,opt,d.fixture.leagueId),d,d.fixture.leagueId):m;
 }
 function scanProbability(c,d,m){
     const n=Math.min(m.h.length,m.a.length),k=c.key;
-    let p=null,observations=n,model=m.strength?.active?'Poisson + SOS':'Poisson';
+    let p=null,observations=n,model=m.goalModel||(m.strength?.active?'Poisson + SOS':'Poisson');
     if(k==='1x2')p={'1':m.home,'X':m.draw,'2':m.away}[c.choice];
     else if(k==='btts')p=c.choice==='Tak'?m.btts:1-m.btts;
     else if(k==='score'){
@@ -121,7 +121,7 @@ function scanRender(){
     const rows=scanRows.filter(r=>r.p>=min&&r.n>=n&&scanUpcoming(r.fixture)).sort((a,b)=>b.p-a.p||b.n-a.n||a.fixture.kickoff-b.fixture.kickoff);
     const card=document.createElement('div');card.className='card';el.append(card);
     const h=document.createElement('h3');h.textContent=scanDescribe(scanContext);card.append(h);
-    const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' wyników spełnia filtry • '+scanRows.length+' obliczonych • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Model nie jest skalibrowany backtestingiem.';card.append(note);
+    const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' wyników spełnia filtry • '+scanRows.length+' obliczonych • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
     if(!rows.length){const p=document.createElement('p');p.textContent='Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
     const table=document.createElement('table'),wrap=document.createElement('div');wrap.className='tablewrap';wrap.append(table);card.append(wrap);
     const head=document.createElement('tr');for(const label of ['Mecz / zawodnik','Szansa','Próba','Historycznie','Model']){const th=document.createElement('th');th.textContent=label;head.append(th);}table.append(head);
