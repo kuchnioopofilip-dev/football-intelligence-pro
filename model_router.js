@@ -111,24 +111,44 @@ function routeRemember(d,league){
   }
   if(Object.keys(old.stats).length)saved[x.id]=old;
  }
- routeData[league]=Object.fromEntries(Object.entries(saved).sort((a,b)=>b[1].t-a[1].t).slice(0,600));
- try{localStorage.setItem(routeDataKey,JSON.stringify(routeData));}catch(e){}
+ for(const team of d.players?.teams||[])for(const player of team.players||[])for(const row of player.history||[]){
+  const x=ids.get(String(row.id));if(!x||!row.stats)continue;
+  const old=saved[x.id]||{...x,stats:{}};old.players=old.players||{};
+  const stats={};
+  for(const k of [...playerMarkets.map(m=>m[0]),'minutes'])if(Number.isFinite(row.stats[k])&&row.stats[k]>=0)stats[k]=row.stats[k];
+  if(Object.keys(stats).length){old.players[String(team.id)+':'+String(player.id)]=stats;saved[x.id]=old;}
+ }
+ // Keep the compact sample bounded, with older player detail removed first.
+ const ordered=Object.entries(saved).sort((a,b)=>b[1].t-a[1].t).slice(0,600);
+ ordered.forEach(([,r],i)=>{if(i>=240)delete r.players;});
+ routeData[league]=Object.fromEntries(ordered);
+ try{
+  let data=JSON.stringify(routeData);
+  if(data.length>2200000){
+   const all=Object.values(routeData).flatMap(v=>Object.values(v)).filter(x=>x.players).sort((a,b)=>a.t-b.t);
+   for(const x of all){delete x.players;if((data=JSON.stringify(routeData)).length<=2200000)break;}
+  }
+  localStorage.setItem(routeDataKey,data);
+ }catch(e){}
 }
-function routeCountPolicy(history,cutoff,league,key){
+function routeCountPolicy(history,cutoff,league,key,fullHistory,useSOS){
  const rows=[],teams=new Map(),pending=[];let head=0;
- const valid=history.filter(x=>x.competition===league&&x.t+10800<=cutoff&&Array.isArray(x.stats?.[key])).sort((a,b)=>a.t-b.t);
+ const actual=new Map(history.map(x=>[String(x.id),x.stats?.[key]]));
+ const cross=strengthCups.has(league),profiles=strengthWalk(fullHistory,cutoff,cross);
+ const valid=fullHistory.filter(x=>x.t+10800<=cutoff).sort((a,b)=>a.t-b.t||String(a.id).localeCompare(String(b.id)));
  const get=id=>teams.get(id)||[];
- function flush(t){while(head<pending.length&&pending[head].t+10800<=t){const x=pending[head++],v=x.stats[key];for(const [id,i] of [[x.h,0],[x.a,1]])teams.set(id,[{own:v[i],opp:v[1-i]},...get(id)].slice(0,10));}}
+ const [kf,ka]=({cf:['cf','ca'],yf:['yf','ya'],sf:['sf','sa']})[key];
+ function flush(t){while(head<pending.length&&pending[head].t+10800<=t){
+  const x=pending[head++],v=actual.get(String(x.id)),pr=profiles.byId.get(String(x.id));
+  for(const [id,i] of [[x.h,0],[x.a,1]])teams.set(id,[{[kf]:Array.isArray(v)?v[i]:null,[ka]:Array.isArray(v)?v[1-i]:null,_strength:useSOS?(i===0?pr?.a:pr?.h):null},...get(id)].slice(0,10));
+ }}
  for(const x of valid){
-  flush(x.t);const H=get(x.h),A=get(x.a);
-  if(H.length>=5&&A.length>=5){
-   const rates=[[H,A],[A,H]].map(([h,a])=>{const f=stat(h,'own'),g=stat(a,'opp');return {mu:(f.m+g.m)/2,v:(f.v+g.v)/2};});
+  flush(x.t);const H=get(x.h),A=get(x.a),v=actual.get(String(x.id)),pr=profiles.byId.get(String(x.id));
+  if(x.competition===league&&Array.isArray(v)&&v.every(y=>Number.isInteger(y)&&y>=0)&&Math.min(stat(H,kf).n,stat(H,ka).n,stat(A,kf).n,stat(A,ka).n)>=5&&(!useSOS||(pr&&strengthMeta(H,A,pr.h,pr.a,cross).active))){
    try{
-    const r={};
-    for(const mode of ['poisson','adaptive']){
-     const p=conv(...rates.map(z=>routeCountDistribution(z.mu,z.v,mode)));
-     r[mode]=routeCountLoss(p,x.stats[key][0]+x.stats[key][1]);
-    }
+    const h=countDist(H,A,kf,ka),a=countDist(A,H,kf,ka),r={};
+    r.poisson=routeCountLoss(poisson(h.mu+a.mu),v[0]+v[1]);
+    r.adaptive=routeCountLoss(conv(h.p,a.p),v[0]+v[1]);
     if(Object.values(r).every(z=>Number.isFinite(z.log)&&Number.isFinite(z.bs)))rows.push(r);
    }catch(e){}
   }
@@ -136,21 +156,61 @@ function routeCountPolicy(history,cutoff,league,key){
  }
  return routeChoose(rows,['poisson','adaptive'],'adaptive',40,30);
 }
+const routeCountCache=new Map();
 function routeAttachCounts(m,d,league){
  try{
+  if(!league)return m;
   routeRemember(d,league);
-  const cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000),rows=Object.values(routeData[league]||{});
-  m.countPolicies={};
-  for(const key of Object.keys(routeMetrics)){
-   // The compact detailed benchmark has no SOS correction; keep the existing
-   // model if the main forecast uses adjusted count rates.
-   const policy=routeCountPolicy(rows,cutoff,league,key);
-   if(m.strength?.active&&key!=='yf')policy.key='adaptive';
-   m.countPolicies[key]=policy;
+  const cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000),rows=Object.values(routeData[league]||{}),full=d.strengthHistory||[];
+  const eligible=rows.filter(x=>x.t+10800<=cutoff),key=league+'|'+full.length+'|'+full.at(-1)?.id+'|'+eligible.length+'|'+eligible.reduce((a,x)=>a+Object.keys(x.stats||{}).length,0)+'|'+Boolean(m.strength?.active);
+  if(!routeCountCache.has(key)){
+   const policies={};
+   for(const k of Object.keys(routeMetrics))policies[k]=routeCountPolicy(eligible,cutoff,league,k,full,Boolean(m.strength?.active&&k!=='yf'));
+   if(routeCountCache.size>=12)routeCountCache.delete(routeCountCache.keys().next().value);
+   routeCountCache.set(key,policies);
   }
+  m.countPolicies=routeCountCache.get(key);
   for(const r of [...m.h,...m.a])r._countPolicies=m.countPolicies;
  }catch(e){}
  return m;
+}
+const routePlayerCache=new Map();
+function routePlayerPolicy(d,league,key){
+ const cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000),rows=Object.values(routeData[league]||{}).filter(x=>x.competition===league&&x.t+10800<=cutoff&&x.players&&Object.keys(x.players).length).sort((a,b)=>a.t-b.t||String(a.id).localeCompare(String(b.id)));
+ const cacheKey=league+'|'+key+'|'+rows.length+'|'+rows.at(-1)?.id+'|'+rows.reduce((n,r)=>n+Object.keys(r.players).length,0);
+ if(routePlayerCache.has(cacheKey))return routePlayerCache.get(cacheKey);
+ const seen=new Map(),queue=[],scores=[];let head=0;
+ const lines=playerMarkets.find(x=>x[0]===key)?.[2]||[.5];
+ const loss=(p,y)=>({log:-Math.log(Math.max(1e-12,p[y]||0)),bs:lines.reduce((s,l)=>{const q=p.reduce((a,v,i)=>a+(i>l?v:0),0);return s+(q-Number(y>l))**2;},0)/lines.length});
+ function flush(t){while(head<queue.length&&queue[head].t+10800<=t){
+  const x=queue[head++];for(const [id,stats] of Object.entries(x.players))seen.set(id,[{stats},...(seen.get(id)||[])].slice(0,10));
+ }}
+ for(const x of rows){
+  flush(x.t);const result={poisson:{log:0,bs:0},adaptive:{log:0,bs:0}};let n=0;
+  for(const [id,stats] of Object.entries(x.players)){
+   const y=stats[key];if(!Number.isInteger(y)||y<0)continue;
+   const p=playerPredict(seen.get(id)||[],key);if(!p||p.n<5)continue;
+   const a=loss(poisson(p.mu),y),b=loss(p.p,y);
+   if(![a.log,a.bs,b.log,b.bs].every(Number.isFinite))continue;
+   for(const [mode,z] of [['poisson',a],['adaptive',b]]){result[mode].log+=z.log;result[mode].bs+=z.bs;}n++;
+  }
+  // Aggregate per match, not per appearance, to avoid inflated sample sizes.
+  if(n>=3){for(const z of Object.values(result)){z.log/=n;z.bs/=n;}scores.push(result);}
+  queue.push(x);
+ }
+ const p=routeChoose(scores,['poisson','adaptive'],'adaptive',40,30);
+ if(routePlayerCache.size>=60)routePlayerCache.delete(routePlayerCache.keys().next().value);
+ routePlayerCache.set(cacheKey,p);return p;
+}
+function routePlayerPredict(rows,key,context=null,d=null,league=null){
+ const p=playerPredict(rows,key,context);
+ if(!p||p.n<5||rows.length>10||Math.abs(p.correction-1)>1e-8)return p;
+ try{
+  d=d||espnReport;league=league||d?.fixture?.leagueId;if(!d||!league)return p;
+  const policy=routePlayerPolicy(d,league,key);
+  if(policy.validated&&policy.key==='poisson')return {...p,p:poisson(p.mu),model:'Poisson — auto'};
+  return p;
+ }catch(e){return p;}
 }
 function routeSummary(m){
  const p=m.goalPolicy;
