@@ -1230,25 +1230,9 @@ def startup_probe():
     except Exception as e:
         print('ESPN smoke test: '+str(e),flush=True)
 
-def router_validation_probe():
-    # One bounded public-score benchmark for this release. No summaries, user
-    # credentials or financial records; run only after server initialization.
-    try:
-        time.sleep(2)
-        with API_GATE:
-            d=model_history('eng.1',datetime.now(WARSAW).date().isoformat())
-            rows=d['history']
-            for start in range(0,len(rows),35):
-                batch=[[x['id'],x['t'],x['h'],x['a'],x['hg'],x['ag']] for x in rows[start:start+35]]
-                print('ROUTER_PUBLIC_SAMPLE '+json.dumps({'cutoff':d['cutoff'],'offset':start,'total':len(rows),'rows':batch},separators=(',',':')),flush=True)
-            print('ROUTER_PUBLIC_SAMPLE_END '+str(len(rows)),flush=True)
-    except Exception as e:
-        print('ROUTER_PUBLIC_SAMPLE_ERROR '+type(e).__name__+': '+str(e),flush=True)
-
 if __name__=='__main__':
     threading.Thread(target=startup_probe,daemon=True).start()
     threading.Thread(target=nba.probe,daemon=True).start()
-    threading.Thread(target=router_validation_probe,daemon=True).start()
     # Heavy match probes are opt-in, not run on every cold start.
     if os.environ.get('CUP_PROBE')=='1': threading.Thread(target=cup_probe,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
