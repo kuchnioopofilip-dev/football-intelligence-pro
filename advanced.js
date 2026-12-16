@@ -151,14 +151,15 @@ function advancedMatch(d,m){
  const el=$('advMatch'),league=$('espnLeague').value,cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000);
  $('advLeague').value=league;
  const H=d.historyH||[],A=d.historyA||[],data=d.strengthHistory||d.modelHistory||[];
- const r=advTrain(data,cutoff,league,d.fixture),f=r.selected;
+ const debug=new URLSearchParams(location.search).get('diagnostics')==='1';
+ const r=debug?advTrain(data,cutoff,league,d.fixture):{st:strengthWalk(data,cutoff,strengthCups.has(league)),historyN:data.length,selected:null},f=r.selected;
  let html='<h3>'+esc(d.fixture.home)+' – '+esc(d.fixture.away)+'</h3>';
  const coverage=(rows,k)=>rows.filter(x=>Number.isFinite(x.own?.[k])&&Number.isFinite(x.opp?.[k])).length;
  html+='<h3>Jakość danych (liczby obserwacji, nie szansa trafienia)</h3><div class="grid">'+metric('Historia H / A',H.length+' / '+A.length)+metric('Mecze ligowe w zbiorze',String(r.historyN))+metric('Pełne statystyki',d.covered+' / '+d.requested)+metric('xG H / A',coverage(H,'expected_goals')+' / '+coverage(A,'expected_goals'))+metric('Potwierdzone czasy goli',H.filter(x=>Array.isArray(x.goalTimeline)).length+' / '+A.filter(x=>Array.isArray(x.goalTimeline)).length)+'</div>';
  html+='<div class="card"><h3>Odpoczynek i obciążenie</h3>';
  for(const [side,label] of [['home','H'],['away','A']]){const rows=d.rest?.[side]||[],t=d.fixture.kickoff;
   html+=pair(label+' — dni od ostatniego meczu',rows.length?fmt((t-rows[0])/86400):'—')+pair(label+' — mecze w ostatnich 7 / 14 dniach',rows.length?rows.filter(v=>t-v<=7*86400).length+' / '+rows.filter(v=>t-v<=14*86400).length:'—');}
- html+='<p class="muted">Tylko spotkania z pobranych rozgrywek. Różnica odpoczynku jest cechą modelu ML, nie arbitralnym mnożnikiem szans. Mecze poza zakresem źródła mogą być pominięte.</p></div>';
+ html+='<p class="muted">Tylko spotkania z pobranych rozgrywek. Odpoczynek jest statystyką opisową; eksperymentalny model ML wykorzystuje go w diagnostyce. Mecze poza zakresem źródła mogą być pominięte.</p></div>';
  html+='<h3>Forma 5 / 10 / 20 meczów</h3><div class="tablewrap"><table><tr><th>Drużyna</th><th>Mecze</th><th>Zdobyte</th><th>Stracone</th><th>Punkty/mecz</th></tr>';
  for(const [label,id] of [['H',d.fixture.homeId],['A',d.fixture.awayId]])for(const n of [5,10,20]){
   const rows=strengthTeam(r.st,id).rows.slice(0,n);html+='<tr><td>'+label+'</td><td>'+rows.length+' / '+n+'</td><td>'+fmt(advMean(rows.map(x=>x.gf)))+'</td><td>'+fmt(advMean(rows.map(x=>x.ga)))+'</td><td>'+fmt(advMean(rows.map(x=>x.gf>x.ga?3:x.gf===x.ga?1:0)))+'</td></tr>';}
@@ -170,9 +171,9 @@ function advancedMatch(d,m){
   const interval=p=>{let z=0,l=null,u=p.length-1;for(let i=0;i<p.length;i++){z+=p[i];if(l===null&&z>=.05)l=i;if(z>=.95){u=i;break;}}return (l??0)+'–'+u;};
   html+=pair('Bayes — 90% przedział predykcyjny H',interval(f.ph))+pair('Bayes — 90% przedział predykcyjny A',interval(f.pa));
   html+='<p class="muted">Gamma–Poisson: przybliżona niepewność intensywności z efektywnej próby. Dwuwymiarowy Poisson: wspólna nieujemna składowa szacowana z wcześniejszych reszt (minimum 40). Wagi mieszanki 1X2 z wcześniejszych błędów; nie są wagami rozkładu dokładnego wyniku.</p>'+f.blend.map(x=>pair(advNames[x.key],pct(x.w))).join('');
- }else html+='<div class="notice">Za mało historii dla adaptacyjnego silnika (minimum 20 wyników odniesienia i 5 na drużynę). Główne prognozy pozostają dostępne.</div>';
+ }else if(debug)html+='<div class="notice">Za mało historii dla adaptacyjnego silnika (minimum 20 wyników odniesienia i 5 na drużynę). Główne prognozy pozostają dostępne.</div>';
  const lh=f?.lh??m.lh,la=f?.la??m.la,cells=f?advJoint(lh,la,f.c):m.cells,prob=fn=>cells.reduce((s,x)=>s+(fn(x)?x.p:0),0);
- html+='<div class="card"><h3>Rozkład wyniku i dodatkowe rynki</h3>'+pair('Czyste konto H',pct(prob(x=>x.j===0)))+pair('Czyste konto A',pct(prob(x=>x.i===0)))+pair('H wygrywa bez straty',pct(prob(x=>x.i>0&&x.j===0)))+pair('A wygrywa bez straty',pct(prob(x=>x.j>0&&x.i===0)))+pair('BTTS',pct(prob(x=>x.i>0&&x.j>0)))+pair('Over 2,5',pct(prob(x=>x.i+x.j>2.5)))+'<h4>Najczęstsze wyniki (Poisson dwuwymiarowy)</h4>'+cells.slice().sort((a,b)=>b.p-a.p).slice(0,8).map(x=>pair(x.i+':'+x.j,pct(x.p))).join('')+'<div class="grid"><div><label>Handicap azjatycki (90 minut)</label><input id="advHandicap" type="number" step=".25" min="-10" max="10" value="-0.25"></div><div><label>Drużyna</label><select id="advSide"><option value="H">Home</option><option value="A">Away</option></select></div></div><div id="advAsianResult"></div></div>';
+ html+='<div class="card"><h3>Rozkład wyniku i dodatkowe rynki</h3>'+pair('Czyste konto H',pct(prob(x=>x.j===0)))+pair('Czyste konto A',pct(prob(x=>x.i===0)))+pair('H wygrywa bez straty',pct(prob(x=>x.i>0&&x.j===0)))+pair('A wygrywa bez straty',pct(prob(x=>x.j>0&&x.i===0)))+pair('BTTS',pct(prob(x=>x.i>0&&x.j>0)))+pair('Over 2,5',pct(prob(x=>x.i+x.j>2.5)))+'<h4>Najczęstsze wyniki</h4>'+cells.slice().sort((a,b)=>b.p-a.p).slice(0,8).map(x=>pair(x.i+':'+x.j,pct(x.p))).join('')+'<div class="grid"><div><label>Handicap azjatycki (90 minut)</label><input id="advHandicap" type="number" step=".25" min="-10" max="10" value="-0.25"></div><div><label>Drużyna</label><select id="advSide"><option value="H">Home</option><option value="A">Away</option></select></div></div><div id="advAsianResult"></div></div>';
  const tl=advTimeline(H,A,lh,la);
  html+='<div class="card"><h3>Markov — minuty bramek i przebieg meczu</h3>';
  if(tl){
