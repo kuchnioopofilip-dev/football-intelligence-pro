@@ -154,7 +154,7 @@ function advancedMatch(d,m){
  const r=advTrain(data,cutoff,league,d.fixture),f=r.selected;
  let html='<h3>'+esc(d.fixture.home)+' – '+esc(d.fixture.away)+'</h3>';
  const coverage=(rows,k)=>rows.filter(x=>Number.isFinite(x.own?.[k])&&Number.isFinite(x.opp?.[k])).length;
- html+='<h3>Jakość danych (liczby obserwacji, nie szansa trafienia)</h3><div class="grid">'+metric('Historia H / A',H.length+' / '+A.length)+metric('Mecze ligowe w zbiorze',String(r.historyN))+metric('Pełne statystyki',d.covered+' / '+d.requested)+metric('xG H / A',coverage(H,'xG')+' / '+coverage(A,'xG'))+metric('Potwierdzone czasy goli',H.filter(x=>Array.isArray(x.goalTimeline)).length+' / '+A.filter(x=>Array.isArray(x.goalTimeline)).length)+'</div>';
+ html+='<h3>Jakość danych (liczby obserwacji, nie szansa trafienia)</h3><div class="grid">'+metric('Historia H / A',H.length+' / '+A.length)+metric('Mecze ligowe w zbiorze',String(r.historyN))+metric('Pełne statystyki',d.covered+' / '+d.requested)+metric('xG H / A',coverage(H,'expected_goals')+' / '+coverage(A,'expected_goals'))+metric('Potwierdzone czasy goli',H.filter(x=>Array.isArray(x.goalTimeline)).length+' / '+A.filter(x=>Array.isArray(x.goalTimeline)).length)+'</div>';
  html+='<div class="card"><h3>Odpoczynek i obciążenie</h3>';
  for(const [side,label] of [['home','H'],['away','A']]){const rows=d.rest?.[side]||[],t=d.fixture.kickoff;
   html+=pair(label+' — dni od ostatniego meczu',rows.length?fmt((t-rows[0])/86400):'—')+pair(label+' — mecze w ostatnich 7 / 14 dniach',rows.length?rows.filter(v=>t-v<=7*86400).length+' / '+rows.filter(v=>t-v<=14*86400).length:'—');}
@@ -185,6 +185,7 @@ function advancedMatch(d,m){
  el.innerHTML=html;
  function handicap(){const line=Number($('advHandicap').value),v=$('advHandicap').value!==''?advAsian(cells,line,$('advSide').value):null;$('advAsianResult').innerHTML=v?['Pełna wygrana','Połowa wygranej','Zwrot','Połowa przegranej','Pełna przegrana'].map((k,i)=>pair(k,pct(v[i]))).join(''):'Podaj linię co 0,25.';}
  $('advHandicap').oninput=handicap;$('advSide').onchange=handicap;handicap();
+ try{advPlayerPanel(d,r.st);}catch(e){console.warn('Porównanie zawodników',e.message);}
 }
 $('advRun').onclick=async()=>{
  const b=$('advRun'),out=$('advResults'),status=$('advStatus');b.disabled=true;out.replaceChildren();status.textContent='Pobieranie historii ESPN…';
@@ -199,3 +200,37 @@ $('advRun').onclick=async()=>{
   out.innerHTML=advKeys.map(k=>{const m=x.metrics[k];return '<div class="card"><h3>'+advNames[k]+'</h3><div class="grid">'+metric('Trafność',pct(m.hit/n))+metric('Brier',(m.brier/n).toFixed(4))+metric('Log loss',(m.loss/n).toFixed(4))+'</div></div>';}).join('')+'<h3>Kalibracja Ensemble (najbardziej prawdopodobny wynik)</h3><div class="tablewrap"><table><tr><th>Przedział</th><th>n</th><th>Śr. prognoza</th><th>Trafienia</th></tr>'+x.metrics.ensemble.bins.map((b,i)=>'<tr><td>'+i*20+'–'+(i+1)*20+'%</td><td>'+b.n+'</td><td>'+(b.n?pct(b.sum/b.n):'—')+'</td><td>'+(b.n?pct(b.hit/b.n):'—')+'</td></tr>').join('')+'</table></div><p class="muted">Wszystkie modele na tych samych meczach. Trening tylko po 3 h od rozpoczęcia wcześniejszych meczów. Ustawienia strojenia, uczenie ML i wagi zespołu nie wykorzystują wyniku ocenianego meczu. To test retrospektywny, nie gwarancja.</p>';
  }catch(e){status.textContent=e.message;}finally{b.disabled=false;}
 };
+
+
+function advPlayerPanel(d,st){
+ const root=document.createElement('div');root.className='card';root.id='advPlayers';
+ const all=(d.players?.teams||[]).flatMap(t=>(t.players||[]).filter(p=>p.history?.length).map(p=>({...p,team:t.name,key:t.id+':'+p.id})));
+ root.innerHTML='<h3>Piłkarze PRO — porównanie i ranking</h3><div class="grid"><div><label>Zawodnik 1</label><select id="advP1"></select></div><div><label>Zawodnik 2</label><select id="advP2"></select></div><div><label>Statystyka</label><select id="advPKey"></select></div><div><label>Ostatnie występy</label><select id="advPN"><option>5</option><option selected>10</option><option>20</option><option>30</option></select></div></div><div id="advPOut"></div><h4>Raport nieobecności ESPN</h4><div id="advAbsences"></div>';
+ $('advMatch').append(root);
+ for(const p of all)for(const id of ['advP1','advP2'])$(id).add(new Option(p.name+' · '+p.team,p.key));
+ if(all.length>1)$('advP2').selectedIndex=1;
+ for(const [k,n] of playerMarkets)$('advPKey').add(new Option(n,k));$('advPKey').value='shots';
+ const injury=d.players?.injuries||[];
+ $('advAbsences').innerHTML=injury.length?injury.map(x=>pair(esc(x.name),esc(x.status))).join(''):'<p class="muted">ESPN nie przekazało jednoznacznego raportu nieobecności dla tego meczu. Brak raportu nie oznacza braku kontuzji. Historyczne składy są dostępne w zakładce Zawodnicy.</p>';
+ function draw(){
+  const key=$('advPKey').value,n=Number($('advPN').value),picked=[$('advP1').value,$('advP2').value].map(k=>all.find(p=>p.key===k));
+  const summary=(rows,k)=>{const a=rows.map(r=>r.stats?.[k]).filter(Number.isFinite);return {n:a.length,mean:advMean(a)};};
+  const cell=(rows)=>{const s=summary(rows,key);return s.n?fmt(s.mean)+' (n='+s.n+')':'—';};
+  const opp=(row)=>{const pr=st.byId.get(String(row.id));return pr?(row.venue==='H'?pr.a:row.venue==='A'?pr.h:null):null;};
+  let html='<div class="tablewrap"><table><tr><th>Metryka</th>'+picked.map(p=>'<th>'+esc(p?.name||'—')+'</th>').join('')+'</tr>';
+  const rows=picked.map(p=>p?.history.slice(0,n)||[]);
+  const tr=(label,fn)=>'<tr><td>'+label+'</td>'+rows.map(r=>'<td>'+fn(r)+'</td>').join('')+'</tr>';
+  html+=tr('Średnia / występ',r=>cell(r))+tr('Ostatnie 5',r=>cell(r.slice(0,5)))+tr('Śr. gdy w pierwszym składzie',r=>cell(r.filter(x=>x.starter===true)))+tr('Śr. z ławki',r=>cell(r.filter(x=>x.starter===false)))+tr('Minuty (średnia, tylko znane)',r=>{const x=summary(r,'minutes');return x.n?fmt(x.mean)+' (n='+x.n+')':'—';})+tr('Silniejsi rywale (Elo ≥ 1550)',r=>cell(r.filter(x=>{const a=opp(x);return a&&a.n>=5&&a.rating>=1550;})))+tr('Słabsi rywale (Elo ≤ 1450)',r=>cell(r.filter(x=>{const a=opp(x);return a&&a.n>=5&&a.rating<=1450;})))+tr('Szansa na ≥1 gola',r=>{const p=playerPredict(r,'goals');return p?pct(1-(p.p[0]||0)):'—';})+tr('Szansa na ≥1 asystę',r=>{const p=playerPredict(r,'assists');return p?pct(1-(p.p[0]||0)):'—';})+'</table></div>';
+  html+='<h4>Korelacje w historii występów</h4>';
+  for(let i=0;i<rows.length;i++){
+   const r=rows[i].map(x=>[x.stats?.[key],x.stats?.minutes]).filter(x=>x.every(Number.isFinite));
+   let corr=null;
+   if(r.length>=5){const x=advMean(r.map(x=>x[0])),y=advMean(r.map(x=>x[1]));let a=0,b=0,c=0;for(const [v,w] of r){a+=(v-x)*(w-y);b+=(v-x)**2;c+=(w-y)**2;}if(b*c>0)corr=a/Math.sqrt(b*c);}
+   html+=pair(esc(picked[i]?.name||'—')+' · statystyka vs minuty',corr===null?'—':fmt(corr)+' (n='+r.length+')');
+  }
+  const rank=all.map(p=>({p,s:summary(p.history.slice(0,n),key)})).filter(x=>x.s.n>=3).sort((a,b)=>b.s.mean-a.s.mean).slice(0,15);
+  html+='<h4>Ranking formy obu drużyn</h4><div class="tablewrap"><table><tr><th>Zawodnik</th><th>Drużyna</th><th>Średnia</th><th>n</th></tr>'+rank.map(x=>'<tr><td>'+esc(x.p.name)+'</td><td>'+esc(x.p.team)+'</td><td>'+fmt(x.s.mean)+'</td><td>'+x.s.n+'</td></tr>').join('')+'</table></div><p class="muted">Rankingi na występ, nie ocena wartości zawodnika. Elo rywala sprzed historycznego spotkania; próg opisowy. Prognozy goli i asyst warunkowe na udział w meczu. Korelacje nie oznaczają związku przyczynowego.</p>';
+  $('advPOut').innerHTML=html;
+ }
+ for(const id of ['advP1','advP2','advPKey','advPN'])$(id).onchange=draw;draw();
+}
