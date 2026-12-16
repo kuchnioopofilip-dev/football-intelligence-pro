@@ -1,4 +1,5 @@
-import os, json, base64, hmac, time, threading, re, math
+import os, json, base64, hmac, time, threading, re, math, traceback
+from collections import OrderedDict
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +14,11 @@ import nba
 PASSWORD=os.environ.get('APP_PASSWORD','')
 WARSAW=ZoneInfo('Europe/Warsaw')
 LOCK=threading.Lock()
-CACHE={}
+CACHE=OrderedDict()
+CACHE_BYTES=0
+CACHE_LIMIT=24*1024*1024
+ESPN_GATE=threading.BoundedSemaphore(4)
+API_GATE=threading.BoundedSemaphore(2)
 ESPN_LEAGUES={
  'eng.1':('Anglia','Premier League'),'eng.2':('Anglia','Championship'),
  'esp.1':('Hiszpania','La Liga'),'ger.1':('Niemcy','Bundesliga'),
@@ -31,24 +36,44 @@ CUP_HISTORY={'ita.coppa_italia':('ita.1','ita.2'),'esp.copa_del_rey':('esp.1','e
 class DataError(Exception): pass
 
 def espn(league,endpoint,**params):
+    global CACHE_BYTES
     if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga ESPN.')
     if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/roster',endpoint): raise ValueError()
     url='https://site.api.espn.com/apis/site/v2/sports/soccer/'+league+'/'+endpoint+'?'+urlencode(params)
     now=time.time()
     with LOCK:
         item=CACHE.get(url)
-        if item and now-item[0]<(86400 if endpoint=='summary' and (item[1].get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') else 300): return item[1]
+        if item and now-item[0]<item[2]:
+            CACHE.move_to_end(url)
+            raw=item[1]
+        else:
+            raw=None
+            if item:
+                CACHE_BYTES-=len(item[1])
+                del CACHE[url]
+    if raw is not None: return json.loads(raw)
     try:
-        with urlopen(Request(url,headers={'Accept':'application/json'}),timeout=10) as response:
-            data=json.load(response)
+        with ESPN_GATE:
+            with urlopen(Request(url,headers={'Accept':'application/json'}),timeout=10) as response:
+                raw=response.read(12*1024*1024+1)
+        if len(raw)>12*1024*1024: raise DataError('ESPN: odpowiedź przekracza bezpieczny limit rozmiaru.')
+        data=json.loads(raw)
     except HTTPError as e:
         raise DataError(f'ESPN: HTTP {e.code}. Źródło odmówiło odpowiedzi lub jest niedostępne.') from None
     except (URLError,TimeoutError,ValueError):
         raise DataError('ESPN: brak prawidłowej odpowiedzi źródła.') from None
     if not isinstance(data,dict): raise DataError('ESPN: nieoczekiwany format danych.')
-    with LOCK:
-        if len(CACHE)>1500: CACHE.clear()
-        CACHE[url]=(now,data)
+    ttl=86400 if endpoint=='summary' and (data.get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') else 300
+    # Keep compact JSON bytes, not the much larger decoded Python object trees.
+    if len(raw)<=CACHE_LIMIT//4:
+        with LOCK:
+            old=CACHE.pop(url,None)
+            if old: CACHE_BYTES-=len(old[1])
+            while CACHE and (CACHE_BYTES+len(raw)>CACHE_LIMIT or len(CACHE)>=180):
+                _,old=CACHE.popitem(last=False)
+                CACHE_BYTES-=len(old[1])
+            CACHE[url]=(time.time(),raw,ttl)
+            CACHE_BYTES+=len(raw)
     return data
 
 def numeric(value):
@@ -808,8 +833,14 @@ $('apiDate').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',yea
 const espnLeagues={'eng.1':'Premier League','eng.2':'Championship','esp.1':'La Liga','ger.1':'Bundesliga','ita.1':'Serie A','fra.1':'Ligue 1','ned.1':'Eredivisie','por.1':'Primeira Liga','tur.1':'Süper Lig (Turcja)','ksa.1':'Saudi Pro League (Arabia Saudyjska)','pol.1':'Ekstraklasa','uefa.champions':'Liga Mistrzów','uefa.europa':'Liga Europy','uefa.europa.conf':'Liga Konferencji','esp.copa_del_rey':'Copa del Rey (Hiszpania)','eng.league_cup':'Carabao Cup (Anglia)','ita.coppa_italia':'Coppa Italia (Włochy)'};
 for(const [id,name] of Object.entries(espnLeagues)) $('espnLeague').add(new Option(name,id));
 async function callApi(path,params){
-    const r=await fetch('/api/'+path+'?'+new URLSearchParams(params),{cache:'no-store'});
-    const d=await r.json();if(!r.ok)throw Error(d.error||'Błąd serwera');return d;
+    let r;
+    try{r=await fetch('/api/'+path+'?'+new URLSearchParams(params),{cache:'no-store'});}
+    catch(e){throw Error('Brak połączenia z serwerem. Ponów analizę po przywróceniu połączenia.');}
+    if(r.status===401)throw Error('Sesja logowania wygasła. Odśwież stronę i zaloguj się ponownie.');
+    const type=r.headers.get('content-type')||'';
+    if(!type.includes('application/json'))throw Error('Serwer chwilowo niedostępny (HTTP '+r.status+'). Ponów analizę. Dane nie zostały zastąpione przykładowymi.');
+    let d;try{d=await r.json();}catch(e){throw Error('Niekompletna odpowiedź serwera. Ponów analizę.');}
+    if(!r.ok)throw Error(d.error||'Błąd serwera HTTP '+r.status);return d;
 }
 function clearAnalysis(){
     M=null;espnReport=null;source='manual';
@@ -1048,6 +1079,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        path=urlparse(self.path).path
+        if path.startswith('/api/'):
+            if not API_GATE.acquire(timeout=8):
+                return self.send(503,json.dumps({'error':'Serwer zajęty inną analizą. Spróbuj ponownie.'},ensure_ascii=False))
+            try: return self.handle_get()
+            finally: API_GATE.release()
+        return self.handle_get()
+
+    def handle_get(self):
 
         p = urlparse(self.path)
         q = parse_qs(p.query)
@@ -1147,8 +1187,11 @@ class Handler(BaseHTTPRequestHandler):
                 '{"error":"Niepoprawne parametry"}'
             )
 
-        except Exception:
-
+        except (BrokenPipeError,ConnectionResetError):
+            return
+        except Exception as e:
+            print('API failure '+p.path+': '+type(e).__name__,flush=True)
+            traceback.print_exc()
             self.send(
                 502,
                 '{"error":"Błąd przetwarzania danych dostawcy."}'
@@ -1190,5 +1233,6 @@ def startup_probe():
 if __name__=='__main__':
     threading.Thread(target=startup_probe,daemon=True).start()
     threading.Thread(target=nba.probe,daemon=True).start()
-    threading.Thread(target=cup_probe,daemon=True).start()
+    # Heavy match probes are opt-in, not run on every cold start.
+    if os.environ.get('CUP_PROBE')=='1': threading.Thread(target=cup_probe,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
