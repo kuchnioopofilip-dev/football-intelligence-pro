@@ -460,7 +460,7 @@ def build_player_report(league,f,H,A,player_matches):
                 if p['played'] is not True: continue
                 opponent=next((x['name'] for x in m['teams'].values() if str(x['id'])!=tid),'')
                 venue='H' if str(m['teams']['home']['id'])==tid else 'A'
-                entry['history'].append({'date':fixture_info(m)['date'],'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
+                entry['history'].append({'date':fixture_info(m)['date'],'id':mid,'opponentId':str(next(x['id'] for x in m['teams'].values() if str(x['id'])!=tid)),'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
         # A current club roster is not historical evidence. Only request for upcoming fixtures.
         roster={}
         if future:
@@ -600,6 +600,39 @@ def cup_history_pool(league,cutoff):
         base=list(pools[baseline].values())
     return list(all_rows.values()),base,baseline,list(dict.fromkeys(warnings))
 
+def goal_timeline(data,m):
+    # ESPN keyEvents can include shootout or duplicate entries. Never infer
+    # an unobserved goal: require score reconciliation for both teams and halves.
+    events=data.get('keyEvents')
+    if not isinstance(events,list): return None
+    ids={str(m['teams'][s]['id']):s for s in ('home','away')}
+    goals=[];seen=set()
+    for e in events:
+        if not isinstance(e,dict): continue
+        if e.get('scoringPlay') is not True: continue
+        typ=e.get('type') or {}
+        text=str(typ.get('text','')) if isinstance(typ,dict) else str(typ)
+        if re.search(r'shootout|missed|disallowed|overturned',text,re.I): continue
+        if text and not re.search(r'goal|penalty',text,re.I): continue
+        side=ids.get(str((e.get('team') or {}).get('id')))
+        clock=e.get('clock') or {}
+        val=clock.get('displayValue') if isinstance(clock,dict) else clock
+        match=re.fullmatch(r"(\d{1,3})(?:\+(\d{1,2}))?['’]?",str(val or '').strip())
+        if side is None or match is None: return None
+        minute=int(match.group(1)); added=int(match.group(2) or 0)
+        if not 1<=minute<=90 or (added and minute not in (45,90)): return None
+        period=1 if minute<=45 else 2
+        eid=str(e.get('id') or '')
+        if eid:
+            if eid in seen: continue
+            seen.add(eid)
+        goals.append({'side':side,'minute':minute,'added':added,'period':period})
+    if any(sum(g['side']==side for g in goals)!=m['goals'][side] for side in ('home','away')): return None
+    halves=summary_halves(data,m)
+    for side,hs in halves.items():
+        if any(sum(g['side']==side and g['period']==i+1 for g in goals)!=hs[i] for i in range(2)): return None
+    return sorted(goals,key=lambda g:(g['period'],g['minute'],g['added']))
+
 def espn_analyze(league,fid,day,nh,na,vh,va):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
@@ -634,7 +667,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
         warnings.append('Historia pucharowa uzupełniona ligami krajowymi ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
     h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
     selected={m['fixture']['id']:m for m in H+A+h2h}
-    officials={}
+    officials={};timelines={}
     ids=list(selected)
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
     def fetch(mid):
@@ -644,11 +677,13 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             except (TypeError,AttributeError,KeyError,ValueError): players={}
             try: official=match_referee(data)
             except (TypeError,AttributeError,KeyError,ValueError): official=None
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,official,None
-        except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,str(e)
+            try: timeline=goal_timeline(data,selected[mid])
+            except (TypeError,AttributeError,KeyError,ValueError): timeline=None
+            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,official,timeline,None
+        except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,None,str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for mid,values,hp,players,official,error in pool.map(fetch,ids):
-            stat[mid]=values; halves[mid].update(hp); player_matches[mid]=players; officials[mid]=official
+        for mid,values,hp,players,official,timeline,error in pool.map(fetch,ids):
+            stat[mid]=values; halves[mid].update(hp); player_matches[mid]=players; officials[mid]=official;timelines[mid]=timeline
             if error: warnings.append(error)
     def expanded(matches,team):
         result=[]
@@ -662,7 +697,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             for k,side0 in [(own,side),(other,opp)]:
                 if side0 in hp:
                     k['Goals 1H'],k['Goals 2H']=hp[side0]
-            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
+            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'kickoff':m['fixture']['timestamp'],'goalTimeline':[{**g,'side':'own' if g['side']==side else 'opp'} for g in timelines[m['fixture']['id']]] if timelines.get(m['fixture']['id']) is not None else None,'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
     keys=sorted({k for x in eh+ea for side in ('own','opp') for k in x[side]})
@@ -681,7 +716,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
-    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows([m for m in past if m['league']['id']==league]),'strengthHistory':model_history_rows(past),'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
+    return {'context':match_context(league,f,past,stat,officials,h2h),'modelHistory':model_history_rows([m for m in past if m['league']['id']==league]),'strengthHistory':model_history_rows(past),'rest':{side: [m['fixture']['timestamp'] for m in sorted([x for x in past if any(x['teams'][k]['id']==f['teams'][side]['id'] for k in ('home','away'))],key=lambda x:x['fixture']['timestamp'],reverse=True)[:30]] for side in ('home','away')},'players':player_report,'generatedAt':int(time.time()),'halfLeague':{'n':len(league_halves),'sides':league_split},'fixture':fixture_info(f),'h':[row(m,h,stat.get(m['fixture']['id'],{})) for m in H],
       'a':[row(m,a,stat.get(m['fixture']['id'],{})) for m in A],
       'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),
       'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1],'warnings':list(dict.fromkeys(warnings)),'provider':'ESPN','extra':extra,
@@ -766,6 +801,7 @@ async function callApi(path,params){
 }
 function clearAnalysis(){
     M=null;espnReport=null;source='manual';
+    if(typeof advancedClear==='function')advancedClear();
     $('baseH').value=$('baseA').value=$('xw').value='';
     $('modelDataStatus').textContent='Wybierz mecz i uruchom analizę. Średnie i udział xG uzupełnią się automatycznie.';
     $('update').disabled=true;
@@ -821,6 +857,7 @@ $('apiAnalyze').onclick=async()=>{
         renderExtra(d);
         if(typeof renderPlayers==='function')renderPlayers(d.players);
         const halfSnapshot=renderHalves(d);
+        if(typeof advancedMatch==='function'){try{advancedMatch(d,M);}catch(e){console.warn('PRO+',e.message);}}
         if(typeof archiveSaveDetailed==='function') archiveSaveDetailed(d,M,halfSnapshot).catch(e=>console.warn('Archiwum:',e.message));
         $('apiStatus').textContent='ESPN: '+d.h.length+' / '+d.a.length+' meczów; statystyki szczegółowe: '+d.covered+'/'+d.requested+'. Średnia odniesienia: '+d.leagueN+' wyników ('+(d.baselineName||d.fixture.league)+'). '+d.warnings.join(' ');
     }catch(e){$('apiStatus').textContent=e.message;}
@@ -938,6 +975,7 @@ def html():
     s=s.replace('<button data-tab="backtest">Skuteczność</button>','<button data-tab="backtest">Skuteczność</button><button data-tab="models">Modele PRO</button>',1)
     s=s.replace('<button data-tab="models">Modele PRO</button>','<button data-tab="models">Modele PRO</button><button data-tab="context">H2H / Sędzia</button>',1)
     s=s.replace('<button data-tab="analysis">','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="analysis">',1) if '<button data-tab="analysis">' in s else s.replace('<button data-tab="markets">','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="markets">',1)
+    s=s.replace('<button data-tab="models">Modele PRO</button>','<button data-tab="models">Modele PRO</button><button data-tab="advanced">Silnik PRO+</button>',1)
     s=s.replace('<section id="data">','<section id="halves"><div id="halfOutput">Najpierw przeanalizuj mecz.</div></section><section id="data">',1)
     s=s.replace('<div id="summary"></div>','<div id="summary"></div><div id="espnExtra"></div>',1)
     s=s.replace("let M=null,source='demo';","let M=null,source='manual';",1)
@@ -953,8 +991,8 @@ def html():
     s=s.replace('Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.','<span id="modelDataStatus">Wybierz mecz i uruchom analizę. Średnie oraz udział xG są automatyczne.</span><br>Okres półtrwania 8 i regresja 3 to domyślne parametry modelu; ich zmiana jest opcjonalna. Nie są statystykami ESPN. Nie trzeba uzupełniać żadnych pól ręcznie.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="advanced"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
