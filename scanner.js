@@ -10,12 +10,14 @@ const scannerMatchMarkets=[
  ['btts','Obie drużyny strzelą','choice',['Tak','Nie']],['btts1','BTTS I połowa','choice',['Tak','Nie']],['btts2','BTTS II połowa','choice',['Tak','Nie']],
  ['goals','Gole w meczu','line',2.5],['goals1','Gole I połowa','line',.5],['goals2','Gole II połowa','line',.5],
  ['score','Dokładny wynik','score','1:0'],
- ['corners','Rzuty rożne','line',8.5],['corner1x2','Kto wykona więcej rożnych (1X2)','choice',['1','X','2']],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
+ ['corners','Rzuty rożne','line',8.5],['corners1','Rzuty rożne I połowa','line',4.5],['throwins','Auty w meczu','line',35.5],['throwins1','Auty I połowa','line',17.5],['corner1x2','Kto wykona więcej rożnych (1X2)','choice',['1','X','2']],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
 ];
 const scannerPlayerMarkets=playerMarkets.map(([k,n,lines])=>['player:'+k,n,'line',lines]);
 const scanLines=(a,b)=>Array.from({length:Math.round(b-a)+1},(_,i)=>a+i);
-const scannerLines={goals:scanLines(.5,5.5),goals1:scanLines(.5,2.5),goals2:scanLines(.5,2.5),corners:scanLines(5.5,12.5),cards:scanLines(.5,6.5),shots:scanLines(10.5,35.5)};
-const scannerAdvanced=new Set(['corners','corner1x2','cards','shots']);
+const scannerLines={goals:scanLines(.5,5.5),goals1:scanLines(.5,2.5),goals2:scanLines(.5,2.5),corners:scanLines(5.5,12.5),corners1:scanLines(.5,8.5),throwins:scanLines(15.5,60.5),throwins1:scanLines(5.5,35.5),cards:scanLines(.5,6.5),shots:scanLines(10.5,35.5)};
+const scannerExtraCounts={corners1:'Corner Kicks 1H',throwins:'Throw-ins',throwins1:'Throw-ins 1H'};
+const scannerAdvanced=new Set(['corners','corner1x2','cards','shots',...Object.keys(scannerExtraCounts)]);
+let scanCoverage={};
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
@@ -54,6 +56,17 @@ function scanModel(d){
     if(h.length<3||a.length<3)return null;
     const opt={strength:strengthPrepare(d,h,a),bh:d.baseH,ba:d.baseA,w:0,half:8,s:3,defaultHistory:true};const m=make(h,a,opt);return typeof routeApply==='function'?routeAttachCounts(routeApply(m,d,opt,d.fixture.leagueId),d,d.fixture.leagueId):m;
 }
+// Fit new count markets using confirmed, paired observations only.
+// No SOS or extrapolation from full-time statistics, and no fabricated zeroes.
+function scanExtraCount(d,key){
+    const valid=v=>Number.isInteger(v)&&v>=0&&v<=500;
+    const rows=rs=>(rs||[]).filter(r=>valid(r.own?.[key])&&valid(r.opp?.[key])).map(r=>({id:r.id,own:r.own[key],opp:r.opp[key]}));
+    const h=rows(d.historyH),a=rows(d.historyA),n=Math.min(h.length,a.length);
+    if(n<3)return null;
+    const home=countDist(h,a,'own','opp'),away=countDist(a,h,'own','opp'),p=conv(home.p,away.p);
+    if(!p.every(Number.isFinite)||Math.abs(p.reduce((s,v)=>s+v,0)-1)>1e-6)return null;
+    return {p,n,model:home.model+' / '+away.model+' (ESPN; bez backtestu)'};
+}
 // Generate a market's probabilities once from its full distribution.
 function scanEntries(markets,d,m){
     const out=[],n=Math.min(m.h.length,m.a.length),goalModel=m.goalModel||(m.strength?.active?'Poisson + SOS':'Poisson');
@@ -70,6 +83,9 @@ function scanEntries(markets,d,m){
             else if(k==='goals')binary(name,scannerLines[k],l=>m.prob(x=>x.i+x.j>l),n,goalModel);
             else if(k==='corner1x2'){
                 const r=cornerForecast(m);for(const [v,p] of Object.entries({'1':r.home,'X':r.draw,'2':r.away}))put(name+' — '+v,p,r.n,r.modelH+' / '+r.modelA);
+            }else if(Object.hasOwn(scannerExtraCounts,k)){
+                const r=scanExtraCount(d,scannerExtraCounts[k]);if(!r)continue;
+                binary(name,scannerLines[k],l=>r.p.reduce((s,v,i)=>s+(i>l?v:0),0),r.n,r.model);
             }else if(scannerAdvanced.has(k)){
                 const [kf,ka]=({corners:['cf','ca'],cards:['yf','ya'],shots:['sf','sa']})[k];
                 const sample=Math.min(stat(m.h,kf).n,stat(m.h,ka).n,stat(m.a,kf).n,stat(m.a,ka).n);
@@ -90,6 +106,10 @@ function scanAddMatch(c,d,league){
     if(!scanUpcoming(d.fixture))return 0;
     const model=scanModel(d);if(!model)return 0;
     const entries=scanEntries(c.markets,d,model);
+    for(const [k,name] of c.markets)if(Object.hasOwn(scannerExtraCounts,k)){
+        const v=scanCoverage[k]||(scanCoverage[k]={matches:0,available:0,name});v.matches++;
+        if(entries.some(r=>r.event.startsWith(name+' — ')))v.available++;
+    }
     for(const r of entries)scanRows.push({...r,fixture:d.fixture,league,player:null});
     return entries.length;
 }
@@ -127,6 +147,7 @@ function scanRender(){
     const card=document.createElement('div');card.className='card';el.append(card);
     const h=document.createElement('h3');h.textContent=scanDescribe(scanContext);card.append(h);
     const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' wyników spełnia filtry • '+scanRows.length+' obliczonych • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
+    const coverage=Object.values(scanCoverage);if(coverage.length){const p=document.createElement('p');p.className='muted';p.textContent='Dostępność nowych statystyk (min. 3 potwierdzone mecze każdej drużyny): '+coverage.map(x=>x.name+' '+x.available+'/'+x.matches).join(' • ')+'. Braki ESPN nie są liczone jako zero.';card.append(p);}
     if(!rows.length){const p=document.createElement('p');p.textContent='Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
     const table=document.createElement('table'),wrap=document.createElement('div');wrap.className='tablewrap';wrap.append(table);card.append(wrap);
     const head=document.createElement('tr');for(const label of ['Mecz / zawodnik','Zdarzenie','Szansa','Próba','Historycznie','Model']){const th=document.createElement('th');th.textContent=label;head.append(th);}table.append(head);
@@ -148,7 +169,7 @@ async function scanRun(){
     if(scanBusy)return;
     let c;try{c=scannerConfig();}catch(e){$('scanStatus').textContent=e.message;return;}
     const token=++scanToken;
-    scanContext=c;scanPage=0;scanRows=[];scanErrors=[];scanMissing=0;scanSkipped=0;scanScheduled=0;scanLock(true);scanRender();
+    scanContext=c;scanPage=0;scanCoverage={};scanRows=[];scanErrors=[];scanMissing=0;scanSkipped=0;scanScheduled=0;scanLock(true);scanRender();
     const leagues=c.league==='all'?Object.keys(espnLeagues):[c.league];
     $('scanProgress').max=leagues.length;$('scanProgress').value=0;
     let completed=0;

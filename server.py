@@ -270,6 +270,9 @@ def day_matches(league,day):
 
 ALIASES={
  'woncorners':'Corner Kicks','cornerkicks':'Corner Kicks','corners':'Corner Kicks',
+ 'throwins':'Throw-ins','throwin':'Throw-ins','totalthrowins':'Throw-ins',
+ 'firsthalfcornerkicks':'Corner Kicks 1H','firsthalfcorners':'Corner Kicks 1H','cornerkicksfirsthalf':'Corner Kicks 1H',
+ 'firsthalfthrowins':'Throw-ins 1H','throwinsfirsthalf':'Throw-ins 1H',
  'yellowcards':'Yellow Cards','redcards':'Red Cards','totalshots':'Total Shots',
  'shotsontarget':'Shots on Goal','shotsongoal':'Shots on Goal','shotsontarget':'Shots on Goal',
  'expectedgoals':'expected_goals','xg':'expected_goals',
@@ -277,7 +280,7 @@ ALIASES={
  'saves':'Goalkeeper Saves','possessionpct':'Ball Possession','possession':'Ball Possession',
  'totalpasses':'Total Passes','accuratepasses':'Accurate Passes','passaccuracy':'Pass Accuracy'
 }
-LABELS={'Corner Kicks':'Rzuty rożne','Yellow Cards':'Żółte kartki','Red Cards':'Czerwone kartki','Total Shots':'Strzały','Shots on Goal':'Strzały celne','expected_goals':'xG','Fouls':'Faule','Offsides':'Spalone','Goalkeeper Saves':'Obrony bramkarza','Ball Possession':'Posiadanie piłki (%)','Total Passes':'Podania','Accurate Passes':'Celne podania','Pass Accuracy':'Celność podań (%)','Goals':'Gole','Goals 1H':'Gole w I połowie','Goals 2H':'Gole w II połowie'}
+LABELS={'Corner Kicks':'Rzuty rożne','Corner Kicks 1H':'Rzuty rożne I połowa','Throw-ins':'Auty','Throw-ins 1H':'Auty I połowa','Yellow Cards':'Żółte kartki','Red Cards':'Czerwone kartki','Total Shots':'Strzały','Shots on Goal':'Strzały celne','expected_goals':'xG','Fouls':'Faule','Offsides':'Spalone','Goalkeeper Saves':'Obrony bramkarza','Ball Possession':'Posiadanie piłki (%)','Total Passes':'Podania','Accurate Passes':'Celne podania','Pass Accuracy':'Celność podań (%)','Goals':'Gole','Goals 1H':'Gole w I połowie','Goals 2H':'Gole w II połowie'}
 
 def espn_stats(data):
     out={}
@@ -297,11 +300,104 @@ def espn_stats(data):
                 if isinstance(raw,bool): continue
                 n=float(raw)
                 if not math.isfinite(n) or n<0: continue
-                if key in ('Corner Kicks','Yellow Cards','Total Shots') and not n.is_integer(): continue
+                if key in ('Corner Kicks','Yellow Cards','Total Shots','Corner Kicks 1H','Throw-ins','Throw-ins 1H') and (not n.is_integer() or n>500): continue
                 stats[key]=n
             except (TypeError,ValueError): continue
         out[tid]=stats
     return out
+
+
+def add_half_counts(data, stats, match):
+    """Use explicit 1H counts or reconcile every event with official FT totals.
+    A missing or incomplete event feed must never be treated as a zero count."""
+    if not finished(match): return stats
+    try: c=data['header']['competitions'][0]
+    except (KeyError,IndexError,TypeError): return stats
+    if str(c.get('id'))!=str(match['fixture']['id']): return stats
+    ids={match['teams'][s]['id'] for s in ('home','away')}
+    names={}
+    def add_name(tid,name):
+        if isinstance(name,str) and name.strip():
+            names.setdefault(name.strip().casefold(),set()).add(tid)
+    for s in ('home','away'):
+        add_name(match['teams'][s]['id'],match['teams'][s]['name'])
+    for competitor in c.get('competitors',[]):
+        t=competitor.get('team') or {}
+        try: tid=int(t.get('id'))
+        except (ValueError,TypeError): continue
+        if tid in ids:
+            for k in ('displayName','shortDisplayName','name','location','abbreviation'):
+                add_name(tid,t.get(k))
+    def count(v):
+        return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and 0<=v<=500 and float(v).is_integer()
+    def event_period(item,play):
+        p=play.get('period',item.get('period'))
+        if isinstance(p,dict): p=p.get('number')
+        if p is not None:
+            return int(p) if str(p) in ('1','2') else None
+        clock=item.get('time') or play.get('clock') or {}
+        val=clock.get('displayValue') if isinstance(clock,dict) else clock
+        m=re.fullmatch(r"(\d{1,2})(?:\+(\d{1,2}))?['’]?",str(val or '').strip())
+        if not m: return None
+        minute=int(m.group(1))
+        if not 1<=minute<=90 or (m.group(2) and minute not in (45,90)): return None
+        return 1 if minute<=45 else 2
+    # Commentary and top-level plays are alternative feeds, not additive.
+    feeds=[v for v in (data.get('commentary'),data.get('plays')) if isinstance(v,list) and v]
+    for full,half,types,prefix in (
+        ('Corner Kicks','Corner Kicks 1H',{'corner','cornerkick','woncorners'},r'^Corner(?: kick)?,\s*(.+?)(?:\.\s|[.]$|$)'),
+        ('Throw-ins','Throw-ins 1H',{'throwin','throwins'},r'^Throw[- ]?in,\s*(.+?)(?:\.\s|[.]$|$)')
+    ):
+        for tid in ids:
+            row=stats.get(tid,{})
+            if half in row and (not count(row[half]) or (count(row.get(full)) and row[half]>row[full])):
+                row.pop(half,None)
+        if all(count(stats.get(tid,{}).get(half)) for tid in ids): continue
+        if not all(count(stats.get(tid,{}).get(full)) for tid in ids): continue
+        for feed in feeds:
+            totals={tid:[0,0] for tid in ids}
+            seen={}
+            valid=True
+            for item in feed:
+                if not isinstance(item,dict): continue
+                play=item.get('play') if isinstance(item.get('play'),dict) else item
+                typ=play.get('type') or {}
+                kinds=[typ.get('text'),typ.get('slug'),typ.get('name')] if isinstance(typ,dict) else [typ]
+                typed=any(re.sub(r'[^a-z]','',str(k or '').lower()) in types for k in kinds)
+                txt=str(item.get('text') or play.get('text') or '').strip()
+                label=re.match(prefix,txt,re.I)
+                if not typed and not label: continue
+                tid=None
+                t=play.get('team') or {}
+                if isinstance(t,dict):
+                    try: tid=int(t.get('id'))
+                    except (ValueError,TypeError): pass
+                if label:
+                    candidates=names.get(label.group(1).strip().casefold(),set())
+                    if len(candidates)==1:
+                        named=next(iter(candidates))
+                        if tid in ids and named!=tid:
+                            valid=False;break
+                        tid=named
+                    elif tid not in ids:
+                        valid=False;break
+                p=event_period(item,play)
+                if tid not in ids or p not in (1,2):
+                    valid=False;break
+                eid=play.get('id') or item.get('id') or item.get('sequence')
+                if eid is not None:
+                    eid=str(eid)
+                    if eid in seen:
+                        if seen[eid]!=(tid,p): valid=False;break
+                        continue
+                    seen[eid]=(tid,p)
+                totals[tid][p-1]+=1
+            if valid and all(sum(totals[tid])==stats[tid][full] for tid in ids):
+                # If one explicit 1H value was supplied, it should agree too.
+                if not all(half not in stats[tid] or stats[tid][half]==totals[tid][0] for tid in ids): continue
+                for tid in ids: stats[tid][half]=totals[tid][0]
+                break
+    return stats
 
 def row(f,team,stats):
     side='home' if f['teams']['home']['id']==team else 'away'
@@ -716,7 +812,10 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             except (TypeError,AttributeError,KeyError,ValueError): official=None
             try: timeline=goal_timeline(data,selected[mid])
             except (TypeError,AttributeError,KeyError,ValueError): timeline=None
-            return mid,espn_stats(data),summary_halves(data,selected[mid]),players,official,timeline,None
+            values=espn_stats(data)
+            try: add_half_counts(data,values,selected[mid])
+            except (TypeError,AttributeError,KeyError,ValueError): pass
+            return mid,values,summary_halves(data,selected[mid]),players,official,timeline,None
         except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,None,str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
         for mid,values,hp,players,official,timeline,error in pool.map(fetch,ids):
@@ -1222,7 +1321,10 @@ def startup_probe():
         print(f'ESPN monthly test: events={len(monthly)}',flush=True)
         completed=sorted([m for m in monthly if finished(m)],key=lambda m:m['fixture']['timestamp'],reverse=True)
         if completed:
-            sample=summary_players(espn('eng.1','summary',event=completed[0]['fixture']['id']))
+            sample_data=espn('eng.1','summary',event=completed[0]['fixture']['id'])
+            sample=summary_players(sample_data)
+            market_sample=add_half_counts(sample_data,espn_stats(sample_data),completed[0])
+            print('ESPN market coverage: '+', '.join(k+'='+str(sum(k in v for v in market_sample.values()))+'/2' for k in ('Corner Kicks','Corner Kicks 1H','Throw-ins','Throw-ins 1H')),flush=True)
             count=sum(len(p) for p in sample.values())
             stats=sum(bool(x['stats']) for p in sample.values() for x in p.values())
             minutes=sum('minutes' in x['stats'] for p in sample.values() for x in p.values())
