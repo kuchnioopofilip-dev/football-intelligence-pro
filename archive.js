@@ -146,8 +146,8 @@ async function archiveSync(days){
     try{
         for(const day of days){
             const leagues=Object.keys(espnLeagues);
-            for(let i=0;i<leagues.length;i+=2){
-                await Promise.all(leagues.slice(i,i+2).map(async league=>{
+            for(let i=0;i<leagues.length;i+=1){
+                await Promise.all(leagues.slice(i,i+1).map(async league=>{
                     try{
                         const d=await callApi('archive/day',{date:day,league,predict:day>=archiveToday()?'1':'0'});
                         for(const item of d.matches){
@@ -160,6 +160,7 @@ async function archiveSync(days){
                     finally{done++;$('archiveStatus').textContent='Synchronizacja: '+done+' / '+total+' lig i dat.';}
                 }));
                 if($('archive').classList.contains('active'))await archiveRender();
+                while(typeof apiBusy!=='undefined'&&apiBusy)await new Promise(r=>setTimeout(r,500));
             }
         }
         $('archiveStatus').textContent=errors.length?'Zapisano dostępne dane. Problemy: '+[...new Set(errors)].join(' • '):'Synchronizacja zakończona. Dane zapisane na tym urządzeniu.';
@@ -207,5 +208,5 @@ async function archiveDaily(){
     await archiveSync(days);
 }
 archiveRender().catch(e=>$('archiveStatus').textContent='Pamięć przeglądarki niedostępna: '+e.message);
-setTimeout(()=>archiveDaily(),2000);
-setInterval(()=>archiveDaily(),60*60*1000);
+// Full archive sync is manual to avoid overloading the free 512 MiB server.
+$('archiveStatus').textContent='Synchronizacja na żądanie: wybierz datę i kliknij synchronizację. Analizowane mecze nadal zapisują się automatycznie.';
