@@ -6,32 +6,52 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
 
 WARSAW=ZoneInfo('Europe/Warsaw')
 BASE='https://site.api.espn.com/apis/site/v2/sports/basketball/nba/'
-CACHE={}
+CACHE=OrderedDict()
+CACHE_BYTES=0
+CACHE_LIMIT=12*1024*1024
 LOCK=threading.Lock()
 class NBAError(Exception): pass
 
 def fetch(endpoint,**params):
+    global CACHE_BYTES
     if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/(schedule|roster)',endpoint):
         raise ValueError('Endpoint NBA')
     url=BASE+endpoint+'?'+urlencode(params)
     now=time.time()
     with LOCK:
         old=CACHE.get(url)
-        if old and now-old[0]<old[2]: return old[1]
+        if old and now-old[0]<old[2]:
+            CACHE.move_to_end(url)
+            raw=old[1]
+        else:
+            raw=None
+            if old:
+                CACHE_BYTES-=len(old[1])
+                del CACHE[url]
+    if raw is not None: return json.loads(raw)
     try:
         with urlopen(Request(url,headers={'Accept':'application/json'}),timeout=10) as response:
-            d=json.load(response)
+            raw=response.read(12*1024*1024+1)
+        if len(raw)>12*1024*1024: raise NBAError('ESPN NBA: zbyt duża odpowiedź.')
+        d=json.loads(raw)
     except HTTPError as e: raise NBAError('ESPN NBA: HTTP '+str(e.code)) from None
     except (URLError,TimeoutError,ValueError): raise NBAError('ESPN NBA: brak odpowiedzi lub nieprawidłowe dane.') from None
     if not isinstance(d,dict): raise NBAError('ESPN NBA: nieprawidłowy format.')
     ttl=300
     if endpoint=='summary' and (d.get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') is True: ttl=86400
-    with LOCK:
-        if len(CACHE)>300: CACHE.clear()
-        CACHE[url]=(now,d,ttl)
+    if len(raw)<=CACHE_LIMIT//4:
+        with LOCK:
+            old=CACHE.pop(url,None)
+            if old: CACHE_BYTES-=len(old[1])
+            while CACHE and (CACHE_BYTES+len(raw)>CACHE_LIMIT or len(CACHE)>=100):
+                _,old=CACHE.popitem(last=False)
+                CACHE_BYTES-=len(old[1])
+            CACHE[url]=(time.time(),raw,ttl)
+            CACHE_BYTES+=len(raw)
     return d
 
 def num(v):
