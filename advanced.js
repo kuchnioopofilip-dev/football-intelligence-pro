@@ -146,7 +146,7 @@ const advSection=$('advanced');
 advSection.innerHTML='<div class="card"><h2>Silnik PRO+ — prognozy adaptacyjne</h2><p class="muted">Dane ESPN. Modele eksperymentalne, osobno od głównego silnika. Każdy parametr wybierany z wcześniejszych wyników; brak gwarancji trafienia.</p><div id="advMatch">Najpierw przeanalizuj mecz.</div></div><div class="card"><h3>Backtest PRO+ (walk-forward)</h3><div class="grid"><div><label>Rozgrywki</label><select id="advLeague"></select></div><div><label>Data końcowa</label><input id="advDate" type="date"></div><div><label>Okres oceny</label><select id="advDays"><option>30</option><option>60</option><option selected>90</option><option>180</option></select></div></div><button id="advRun" class="primary">Testuj modele i parametry</button><p class="muted" id="advStatus"></p><div id="advResults"></div></div>';
 for(const [id,n] of Object.entries(espnLeagues))$('advLeague').add(new Option(n,id));
 $('advDate').value=archiveToday();$('advDate').max=archiveToday();
-function advancedClear(){$('advMatch').textContent='Najpierw przeanalizuj mecz.';}
+function advancedClear(){const el=$('advMatch');if(el)el.textContent='Najpierw przeanalizuj mecz.';}
 function advancedMatch(d,m){
  const el=$('advMatch'),league=$('espnLeague').value,cutoff=Math.min(d.fixture.kickoff,d.generatedAt||Date.now()/1000);
  $('advLeague').value=league;
@@ -171,7 +171,7 @@ function advancedMatch(d,m){
   html+=pair('Bayes — 90% przedział predykcyjny H',interval(f.ph))+pair('Bayes — 90% przedział predykcyjny A',interval(f.pa));
   html+='<p class="muted">Gamma–Poisson: przybliżona niepewność intensywności z efektywnej próby. Dwuwymiarowy Poisson: wspólna nieujemna składowa szacowana z wcześniejszych reszt (minimum 40). Wagi mieszanki 1X2 z wcześniejszych błędów; nie są wagami rozkładu dokładnego wyniku.</p>'+f.blend.map(x=>pair(advNames[x.key],pct(x.w))).join('');
  }else html+='<div class="notice">Za mało historii dla adaptacyjnego silnika (minimum 20 wyników odniesienia i 5 na drużynę). Główne prognozy pozostają dostępne.</div>';
- const lh=f?.lh??m.lh,la=f?.la??m.la,cells=advJoint(lh,la,f?.c??0),prob=fn=>cells.reduce((s,x)=>s+(fn(x)?x.p:0),0);
+ const lh=f?.lh??m.lh,la=f?.la??m.la,cells=f?advJoint(lh,la,f.c):m.cells,prob=fn=>cells.reduce((s,x)=>s+(fn(x)?x.p:0),0);
  html+='<div class="card"><h3>Rozkład wyniku i dodatkowe rynki</h3>'+pair('Czyste konto H',pct(prob(x=>x.j===0)))+pair('Czyste konto A',pct(prob(x=>x.i===0)))+pair('H wygrywa bez straty',pct(prob(x=>x.i>0&&x.j===0)))+pair('A wygrywa bez straty',pct(prob(x=>x.j>0&&x.i===0)))+pair('BTTS',pct(prob(x=>x.i>0&&x.j>0)))+pair('Over 2,5',pct(prob(x=>x.i+x.j>2.5)))+'<h4>Najczęstsze wyniki (Poisson dwuwymiarowy)</h4>'+cells.slice().sort((a,b)=>b.p-a.p).slice(0,8).map(x=>pair(x.i+':'+x.j,pct(x.p))).join('')+'<div class="grid"><div><label>Handicap azjatycki (90 minut)</label><input id="advHandicap" type="number" step=".25" min="-10" max="10" value="-0.25"></div><div><label>Drużyna</label><select id="advSide"><option value="H">Home</option><option value="A">Away</option></select></div></div><div id="advAsianResult"></div></div>';
  const tl=advTimeline(H,A,lh,la);
  html+='<div class="card"><h3>Markov — minuty bramek i przebieg meczu</h3>';
