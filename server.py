@@ -446,10 +446,22 @@ def build_player_report(league,f,H,A,player_matches):
     warnings=[]
     teams=[]
     contexts=player_opponent_context(f,H,A,player_matches)
-    target={}
-    try: target=summary_players(espn(league,'summary',event=f['fixture']['id']))
-    except DataError as e: warnings.append('Skład meczowy: '+str(e))
+    target={};injuries=[]
     future=f['fixture']['timestamp']>int(time.time())
+    try:
+        target_data=espn(league,'summary',event=f['fixture']['id'])
+        target=summary_players(target_data)
+        if future:
+            for group in target_data.get('injuries',[]) or []:
+                if not isinstance(group,dict): continue
+                tid=str((group.get('team') or {}).get('id') or '')
+                for injury in group.get('injuries',[]) or []:
+                    if not isinstance(injury,dict): continue
+                    a=injury.get('athlete') or {}
+                    status=injury.get('status') or (injury.get('type') or {}).get('description')
+                    if a.get('displayName') and isinstance(status,str):
+                        injuries.append({'teamId':tid,'name':a['displayName'],'status':status})
+    except (DataError,AttributeError,TypeError,KeyError,ValueError) as e: warnings.append('Skład / nieobecności: '+str(e))
     for side,matches in [('home',H),('away',A)]:
         team=f['teams'][side]; tid=str(team['id']); catalog={}
         for m in matches:
@@ -475,7 +487,7 @@ def build_player_report(league,f,H,A,player_matches):
         active=bool(roster or target.get(tid))
         players=sorted(catalog.values(),key=lambda x:(not x.get('matchRoster',False),not x.get('inSquad',False),-len(x['history']),x['name']))
         teams.append({'id':tid,'name':team['name'],'side':side,'opponentContext':contexts.get(side,{}),'rosterAvailable':bool(roster),'matchRosterAvailable':bool(target.get(tid)),'players':players,'historyMatches':len(matches),'sourceMatches':sum(bool(player_matches.get(m['fixture']['id'],{}).get(tid)) for m in matches)})
-    return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future}
+    return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future,'injuries':injuries}
 
 
 def model_history_rows(past):
@@ -1085,6 +1097,8 @@ class Handler(BaseHTTPRequestHandler):
                 data=[fixture_info(f) for f in day_matches(league,d)]
             elif p.path=='/api/nba/fixtures':
                 data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
+            elif p.path=='/api/nba/history':
+                data=nba.history(date.fromisoformat(val('date')).isoformat(),int(val('days','90')))
             elif p.path=='/api/nba/analysis':
                 n=int(val('n','10')); mid=val('id')
                 if not 5<=n<=30 or not mid.isdigit(): raise ValueError()
