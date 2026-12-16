@@ -71,6 +71,7 @@ function nbaRender(){
  for(const id of ['nbaTotal','nbaSpread','nbaHomeLine','nbaAwayLine'])$(id).onchange=()=>nbaPrediction(false);
  nbaPrediction(true);nbaPlayersMount();
  const jump=document.createElement('button');jump.className='primary';jump.textContent='Przejdź do statystyk zawodników NBA';jump.style.marginBottom='14px';jump.onclick=()=>$('nbaPlayerOutput').scrollIntoView({block:'start'});out.prepend(jump);
+ if(typeof nbpRender==='function'){try{nbpRender(d);}catch(e){console.warn('NBA PRO',e.message);}}
 }
 function nbaPrediction(reset){
  const [h,a]=nbaData.teams,period=$('nbaPeriod').value,p=nbaScope(h.history,a.history,period);
