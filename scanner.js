@@ -27,12 +27,13 @@ const scanRankOptions=['1x2','ht','second','btts','btts1','btts2','corner1x2','h
     const outcomes=k==='1x2'||k==='ht'||k==='second'?['X','1','2']:market[3];
     return outcomes.map(outcome=>({id:'rank:'+k+':'+outcome,market:k,outcome,label:scanRankLabels[k]?.[outcome]||market[1]+' — '+outcome,event:market[1]+' — '+outcome}));
 });
-// The standard correct-score market already evaluates 0:0 through 6:6.
+// Separate the score modes from the individual score picker.
 const scanScoreOutcomes=Array.from({length:7},(_,i)=>Array.from({length:7},(_,j)=>({i,j}))).flat()
     .sort((a,b)=>(a.i+a.j)-(b.i+b.j)||Math.abs(a.i-a.j)-Math.abs(b.i-b.j)||b.i-a.i);
 const scanScoreRankOptions=[
+    {id:'rank:score:all',market:'score',allScores:true,label:'Dokładne wyniki — wszystkie w każdym meczu'},
     {id:'rank:score:best',market:'score',bestScore:true,label:'Najbardziej prawdopodobny wynik każdego meczu'},
-    ...scanScoreOutcomes.map(({i,j})=>({id:'rank:score:'+i+':'+j,market:'score',outcome:i+':'+j,label:'Dokładny wynik '+i+':'+j,event:'Dokładny wynik — '+i+':'+j}))
+    {id:'rank:score:exact',market:'score',exactScore:true,label:'Konkretny dokładny wynik — wybierz wynik'}
 ];
 const scanRankById=new Map([...scanRankOptions,...scanScoreRankOptions].map(r=>[r.id,r]));
 let scanRankActive=false,scanRegularMinimum='80';
@@ -46,7 +47,9 @@ let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSk
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
 const scanGroupStyle=document.createElement('style');scanGroupStyle.textContent=`#scanResults .scan-match-group{margin:18px 0;padding-top:14px;border-top:1px solid var(--line)}#scanResults .scan-match-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 10px}#scanResults .scan-match-head h4{font-size:16px;margin:0 0 3px;color:var(--text);font-weight:760}#scanResults .scan-match-head .scan-match-count{white-space:nowrap;color:var(--green);font-size:12px;font-weight:650}#scanResults .scan-match-table td:first-child{min-width:185px;white-space:normal}#scanResults .scan-match-table td:nth-child(3){color:inherit;font-weight:inherit}#scanResults .scan-match-table td.scan-chance{color:#9ef2ce;font-weight:800}#scanResults .scan-match-table .scan-player-name{display:block;color:var(--muted);font-size:11px;line-height:1.45;margin-bottom:3px}#scanResults .scan-match-table .scan-event{font-weight:620}#scanResults .scan-match-table th:nth-child(2){min-width:76px}`;document.head.append(scanGroupStyle);
-scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Tylko spotkania przed rozpoczęciem. Dane ESPN, szacunki modelowe, nie gwarancje wyniku. Skaner pokazuje wszystkie zdarzenia i linie Over/Under spełniające ustawione minimum. Możesz również wybrać ranking konkretnego zdarzenia, np. remisu (X). Wyniki są pogrupowane według meczu, od najwyższego do najniższego prawdopodobieństwa w każdym spotkaniu. Nie pobiera oferty ani kursów bukmachera. Skanowanie szczegółowe wymaga historii każdego meczu.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka / ranking zdarzenia</label><select id="scanMarket"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><p id="scanRankHint" class="muted" hidden>Ranking: domyślnie próg 0%. Możesz go zwiększyć; mecze są sortowane według prawdopodobieństwa wybranego zdarzenia lub najlepszej prognozy dokładnego wyniku.</p><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div id="scanResults"></div>';
+scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Tylko spotkania przed rozpoczęciem. Dane ESPN, szacunki modelowe, nie gwarancje wyniku. Skaner pokazuje wszystkie zdarzenia i linie Over/Under spełniające ustawione minimum. Możesz również wybrać ranking konkretnego zdarzenia, np. remisu (X). Wyniki są pogrupowane według meczu, od najwyższego do najniższego prawdopodobieństwa w każdym spotkaniu. Nie pobiera oferty ani kursów bukmachera. Skanowanie szczegółowe wymaga historii każdego meczu.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka / ranking zdarzenia</label><select id="scanMarket"></select></div><div id="scanExactScoreBox" hidden><label for="scanExactScore">Szukany dokładny wynik (gospodarze : goście)</label><select id="scanExactScore"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><p id="scanRankHint" class="muted" hidden>Ranking: domyślnie próg 0%. Mecze są sortowane według najwyższej szansy; przy wszystkich dokładnych wynikach każdy mecz zawiera wyniki od największej do najmniejszej szansy.</p><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div id="scanResults"></div>';
+for(const {i,j} of scanScoreOutcomes){const score=i+':'+j;$('scanExactScore').add(new Option(score,score));}
+$('scanExactScore').value='1:1';
 for(const [id,n] of scannerModes)$('scanMode').add(new Option(n,id));
 for(const [id,n] of Object.entries(espnLeagues))$('scanLeague').add(new Option(n,id));
 $('scanDate').value=scanToday();
@@ -68,7 +71,7 @@ function scannerFields(reset){
             select.append(scores);
         }
         const general=document.createElement('optgroup');general.label='Statystyki — wszystkie zdarzenia';
-        for(const [id,name] of scannerMarkets(mode))general.append(new Option(name,id));
+        for(const [id,name] of scannerMarkets(mode))if(id!=='score')general.append(new Option(name,id));
         select.append(general);
     }
     const ranking=mode!=='player'&&scanRankById.has($('scanMarket').value);
@@ -78,13 +81,19 @@ function scannerFields(reset){
     }else if(!ranking&&scanRankActive){
         $('scanMin').value=scanRegularMinimum;
     }
+    $('scanExactScoreBox').hidden=mode==='player'||$('scanMarket').value!=='rank:score:exact';
     scanRankActive=ranking;
     $('scanRankHint').hidden=!ranking;
     $('scanRosterBox').style.display=!ranking&&(mode==='player'||mode==='both')?'':'none';
 }
 function scannerConfig(){
     const date=$('scanDate').value,league=$('scanLeague').value,mode=$('scanMode').value,key=$('scanMarket').value;
-    const rank=mode!=='player'?scanRankById.get(key)||null:null;
+    let rank=mode!=='player'?scanRankById.get(key)||null:null;
+    if(rank?.exactScore){
+        const outcome=$('scanExactScore').value;
+        if(!/^[0-6]:[0-6]$/.test(outcome))throw Error('Wybierz dokładny wynik.');
+        rank={...rank,outcome,label:'Dokładny wynik '+outcome,event:'Dokładny wynik — '+outcome};
+    }
     const markets=scannerMarkets(mode).filter(x=>rank?x[0]===rank.market:key==='all'||x[0]===key);
     if(!markets.length||!date||date<scanToday())throw Error('Wybierz dzisiejszą lub przyszłą datę.');
     const min=Number($('scanMin').value);
@@ -126,11 +135,18 @@ function scanEntries(markets,d,m,rank=null){
             if(k==='1x2'){for(const [v,p] of Object.entries({'1':m.home,'X':m.draw,'2':m.away}))put(name+' — '+v,p,n,goalModel);}
             else if(k==='btts'){put(name+' — Tak',m.btts,n,goalModel);put(name+' — Nie',1-m.btts,n,goalModel);}
             else if(k==='score'){
+                // Never rank zero/invalid cells; the distribution, not the picker
+                // order, determines the best result for each individual match.
+                const cells=m.cells.filter(x=>Number.isFinite(x.p)&&x.p>0&&x.p<=1&&Number.isInteger(x.i)&&Number.isInteger(x.j)&&x.i>=0&&x.j>=0);
                 if(rank?.bestScore){
-                    let best=null;
-                    for(const x of m.cells){if(!Number.isFinite(x.p)||x.p<0||!Number.isInteger(x.i)||!Number.isInteger(x.j)||x.i<0||x.j<0)continue;if(!best||x.p>best.p||(x.p===best.p&&(x.i+x.j<best.i+best.j||x.i+x.j===best.i+best.j&&x.i<best.i)))best=x;}
+                    const best=cells.reduce((best,x)=>!best||x.p>best.p||(x.p===best.p&&(x.i+x.j<best.i+best.j||x.i+x.j===best.i+best.j&&x.i<best.i))?x:best,null);
                     if(best)put(name+' — '+best.i+':'+best.j,best.p,n,goalModel);
-                }else{for(const x of m.cells)if(x.i<=6&&x.j<=6)put(name+' — '+x.i+':'+x.j,x.p,n,goalModel);}
+                }else if(rank?.exactScore){
+                    const cell=cells.find(x=>x.i+':'+x.j===rank.outcome);
+                    if(cell)put(name+' — '+rank.outcome,cell.p,n,goalModel);
+                }else{
+                    for(const x of cells)if(x.i<=6&&x.j<=6)put(name+' — '+x.i+':'+x.j,x.p,n,goalModel);
+                }
             }
             else if(k==='goals')binary(k,name,scannerLines[k],l=>m.prob(x=>x.i+x.j>l),n,goalModel);
             else if(k==='corner1x2'){
@@ -157,7 +173,7 @@ function scanEntries(markets,d,m,rank=null){
 function scanAddMatch(c,d,league){
     if(!scanUpcoming(d.fixture))return 0;
     const model=scanModel(d);if(!model)return 0;
-    const entries=scanEntries(c.markets,d,model,c.rank).filter(r=>!c.rank||c.rank.bestScore||r.event===c.rank.event);
+    const entries=scanEntries(c.markets,d,model,c.rank).filter(r=>!c.rank||c.rank.bestScore||c.rank.allScores||r.event===c.rank.event);
     for(const [k,name] of c.markets)if(Object.hasOwn(scannerExtraCounts,k)){
         const v=scanCoverage[k]||(scanCoverage[k]={matches:0,available:0,name});v.matches++;
         if(entries.some(r=>r.event.startsWith(name+' — ')))v.available++;
@@ -239,7 +255,7 @@ function scanRender(){
             const tr=document.createElement('tr'),td=document.createElement('td');
             if(r.player){const who=document.createElement('span');who.className='scan-player-name';who.textContent=[r.player,r.team,r.roster].filter(Boolean).join(' · ');td.append(who);}
             const event=document.createElement('span');event.className='scan-event';event.textContent=r.event;td.append(event);tr.append(td);
-            const prob=document.createElement('td');prob.className='scan-chance';prob.textContent=pct(r.p);tr.append(prob);
+            const prob=document.createElement('td');prob.className='scan-chance';prob.textContent=r.event.startsWith('Dokładny wynik — ')&&r.p>0&&r.p<.00005?'<0,01%':pct(r.p);tr.append(prob);
             for(const v of [String(r.n),Number.isFinite(r.freq)?pct(r.freq):'—',r.model]){const cell=document.createElement('td');cell.textContent=v;tr.append(cell);}
             table.append(tr);
         }
@@ -247,7 +263,7 @@ function scanRender(){
     if(pages.length>1){const bar=document.createElement('div');bar.className='actions';const prev=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');prev.textContent='Poprzednia';next.textContent='Następna';label.textContent='Strona '+(scanPage+1)+' / '+pages.length;prev.disabled=scanPage===0;next.disabled=scanPage>=pages.length-1;prev.onclick=()=>{scanPage--;scanRender();};next.onclick=()=>{scanPage++;scanRender();};bar.append(prev,label,next);card.append(bar);}
 }
 function scanLock(on){
-    scanBusy=on;for(const id of ['scanMode','scanDate','scanLeague','scanMarket','scanRoster','scanStart'])$(id).disabled=on;
+    scanBusy=on;for(const id of ['scanMode','scanDate','scanLeague','scanMarket','scanExactScore','scanRoster','scanStart'])$(id).disabled=on;
     $('scanStop').disabled=!on;$('scanProgress').style.display=on?'':'none';
 }
 async function scanRun(){
@@ -300,6 +316,7 @@ async function scanRun(){
 function scanChangeSelection(reset){scannerFields(reset);scanContext=null;scanPage=0;$('scanResults').replaceChildren();$('scanStatus').textContent='Ustaw filtry i uruchom skaner.';}
 $('scanMode').onchange=()=>scanChangeSelection(true);
 $('scanMarket').onchange=()=>scanChangeSelection(false);
+$('scanExactScore').onchange=()=>scanChangeSelection(false);
 $('scanStart').onclick=scanRun;
 $('scanStop').onclick=()=>{scanToken++;$('scanStop').disabled=true;$('scanStatus').textContent='Przerwanie po zakończeniu bieżącego pobrania…';};
 for(const id of ['scanMin','scanSample'])$(id).oninput=()=>{scanPage=0;scanRender();};
