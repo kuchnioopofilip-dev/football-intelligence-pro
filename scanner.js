@@ -10,7 +10,7 @@ const scannerMatchMarkets=[
  ['btts','Obie drużyny strzelą','choice',['Tak','Nie']],['btts1','BTTS I połowa','choice',['Tak','Nie']],['btts2','BTTS II połowa','choice',['Tak','Nie']],
  ['goals','Gole w meczu','line',2.5],['goals1','Gole I połowa','line',.5],['goals2','Gole II połowa','line',.5],
  ['score','Dokładny wynik','score','1:0'],
- ['corners','Rzuty rożne','line',8.5],['corners1','Rzuty rożne I połowa','line',4.5],['throwins','Auty w meczu','line',35.5],['throwins1','Auty I połowa','line',17.5],['corner1x2','Kto wykona więcej rożnych (1X2)','choice',['1','X','2']],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
+ ['corners','Rzuty rożne','line',8.5],['corners1','Rzuty rożne I połowa','line',4.5],['corner1x2','Kto wykona więcej rożnych (1X2)','choice',['1','X','2']],['cards','Żółte kartki','line',3.5],['shots','Strzały','line',20.5]
 ];
 // Outcome-specific rankings use the same validated models as the original markets.
 const scanRankLabels={
@@ -39,8 +39,8 @@ const scanRankById=new Map([...scanRankOptions,...scanScoreRankOptions].map(r=>[
 let scanRankActive=false,scanRegularMinimum='80';
 const scannerPlayerMarkets=playerMarkets.map(([k,n,lines])=>['player:'+k,n,'line',lines]);
 const scanLines=(a,b)=>Array.from({length:Math.round(b-a)+1},(_,i)=>a+i);
-const scannerLines={goals:scanLines(.5,5.5),goals1:scanLines(.5,2.5),goals2:scanLines(.5,2.5),corners:scanLines(5.5,12.5),corners1:scanLines(.5,8.5),throwins:scanLines(15.5,60.5),throwins1:scanLines(5.5,35.5),cards:scanLines(.5,6.5),shots:scanLines(10.5,35.5)};
-const scannerExtraCounts={corners1:'Corner Kicks 1H',throwins:'Throw-ins',throwins1:'Throw-ins 1H'};
+const scannerLines={goals:scanLines(.5,5.5),goals1:scanLines(.5,2.5),goals2:scanLines(.5,2.5),corners:scanLines(5.5,12.5),corners1:scanLines(.5,8.5),cards:scanLines(.5,6.5),shots:scanLines(10.5,35.5)};
+const scannerExtraCounts={corners1:'Corner Kicks 1H'};
 const scannerAdvanced=new Set(['corners','corner1x2','cards','shots',...Object.keys(scannerExtraCounts)]);
 let scanCoverage={};
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
