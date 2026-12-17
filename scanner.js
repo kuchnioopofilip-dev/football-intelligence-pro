@@ -21,7 +21,7 @@ let scanCoverage={};
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
-scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Tylko spotkania przed rozpoczęciem. Dane ESPN, szacunki modelowe, nie gwarancje wyniku. Skaner automatycznie sprawdza obie strony dostępnych linii statystycznych i wszystkie wyniki wybranego rynku. Nie pobiera oferty ani kursów bukmachera. Skanowanie szczegółowe wymaga historii każdego meczu.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka</label><select id="scanMarket"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div id="scanResults"></div>';
+scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Tylko spotkania przed rozpoczęciem. Dane ESPN, szacunki modelowe, nie gwarancje wyniku. Skaner sprawdza wszystkie linie Over/Under, ale dla danej statystyki w meczu (lub u zawodnika) pokazuje tylko jedną linię: o prawdopodobieństwie najbliższym ustawionemu minimum, bez schodzenia poniżej progu. Nie pobiera oferty ani kursów bukmachera. Skanowanie szczegółowe wymaga historii każdego meczu.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka</label><select id="scanMarket"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div id="scanResults"></div>';
 for(const [id,n] of scannerModes)$('scanMode').add(new Option(n,id));
 for(const [id,n] of Object.entries(espnLeagues))$('scanLeague').add(new Option(n,id));
 $('scanDate').value=scanToday();
@@ -72,31 +72,31 @@ function scanEntries(markets,d,m){
     const out=[],n=Math.min(m.h.length,m.a.length),goalModel=m.goalModel||(m.strength?.active?'Poisson + SOS':'Poisson');
     let half,halfAttempted=false;
     const halves=()=>{if(!halfAttempted){halfAttempted=true;half=renderHalves(d,m,8,false);}return half;};
-    function put(event,p,sample,model){if(Number.isFinite(p)&&Number.isFinite(sample)&&sample>=3)out.push({event,p:Math.max(0,Math.min(1,p)),n:sample,model});}
-    function binary(name,lines,over,sample,model){for(const l of lines){const p=over(l);if(Number.isFinite(p)){const label=l.toLocaleString('pl-PL');put(name+' — powyżej '+label,p,sample,model);put(name+' — poniżej '+label,1-p,sample,model);}}}
+    function put(event,p,sample,model,extra={}){if(Number.isFinite(p)&&Number.isFinite(sample)&&sample>=3)out.push({event,p:Math.max(0,Math.min(1,p)),n:sample,model,...extra});}
+    function binary(k,name,lines,over,sample,model){for(const l of lines){const p=over(l);if(Number.isFinite(p)){const label=l.toLocaleString('pl-PL');put(name+' — powyżej '+label,p,sample,model,{lineMarket:k,line:l,direction:'over'});put(name+' — poniżej '+label,1-p,sample,model,{lineMarket:k,line:l,direction:'under'});}}}
     for(const [k,name,type,choices] of markets){
         if(k.startsWith('player:'))continue;
         try{
             if(k==='1x2'){for(const [v,p] of Object.entries({'1':m.home,'X':m.draw,'2':m.away}))put(name+' — '+v,p,n,goalModel);}
             else if(k==='btts'){put(name+' — Tak',m.btts,n,goalModel);put(name+' — Nie',1-m.btts,n,goalModel);}
             else if(k==='score'){for(const x of m.cells)if(x.i<=6&&x.j<=6)put(name+' — '+x.i+':'+x.j,x.p,n,goalModel);}
-            else if(k==='goals')binary(name,scannerLines[k],l=>m.prob(x=>x.i+x.j>l),n,goalModel);
+            else if(k==='goals')binary(k,name,scannerLines[k],l=>m.prob(x=>x.i+x.j>l),n,goalModel);
             else if(k==='corner1x2'){
                 const r=cornerForecast(m);for(const [v,p] of Object.entries({'1':r.home,'X':r.draw,'2':r.away}))put(name+' — '+v,p,r.n,r.modelH+' / '+r.modelA);
             }else if(Object.hasOwn(scannerExtraCounts,k)){
                 const r=scanExtraCount(d,scannerExtraCounts[k]);if(!r)continue;
-                binary(name,scannerLines[k],l=>r.p.reduce((s,v,i)=>s+(i>l?v:0),0),r.n,r.model);
+                binary(k,name,scannerLines[k],l=>r.p.reduce((s,v,i)=>s+(i>l?v:0),0),r.n,r.model);
             }else if(scannerAdvanced.has(k)){
                 const [kf,ka]=({corners:['cf','ca'],cards:['yf','ya'],shots:['sf','sa']})[k];
                 const sample=Math.min(stat(m.h,kf).n,stat(m.h,ka).n,stat(m.a,kf).n,stat(m.a,ka).n);
                 if(sample<3)continue;
                 const h=countDist(m.h,m.a,kf,ka),a=countDist(m.a,m.h,kf,ka),p=conv(h.p,a.p);
-                binary(name,scannerLines[k],l=>p.reduce((s,v,i)=>s+(i>l?v:0),0),sample,h.model+' / '+a.model+(m.strength?.active&&k!=='cards'?' + SOS':''));
+                binary(k,name,scannerLines[k],l=>p.reduce((s,v,i)=>s+(i>l?v:0),0),sample,h.model+' / '+a.model+(m.strength?.active&&k!=='cards'?' + SOS':''));
             }else{
                 const h=halves();if(!h)continue;const sample=Math.min(h.nH,h.nA),model='Poisson + stan HT';
                 if(k==='htft'||k==='ht'||k==='second')for(const v of choices)put(name+' — '+v,h[k][v],sample,model);
                 else if(k==='btts1'||k==='btts2'){const p=h.probs[k];if(Number.isFinite(p)){put(name+' — Tak',p,sample,model);put(name+' — Nie',1-p,sample,model);}}
-                else if(k==='goals1'||k==='goals2')binary(name,scannerLines[k],l=>h.probs[(k==='goals1'?'h1over':'h2over')+Math.floor(l)],sample,model);
+                else if(k==='goals1'||k==='goals2')binary(k,name,scannerLines[k],l=>h.probs[(k==='goals1'?'h1over':'h2over')+Math.floor(l)],sample,model);
             }
         }catch(e){/* Missing data in one market must not hide valid predictions in another. */}
     }
@@ -127,26 +127,47 @@ function scanAddPlayers(c,d,league){
                 const ctx=playerPrefs.opponent?playerContext(t,p,key):null;
                 const pred=typeof routePlayerPredict==='function'?routePlayerPredict(p.history||[],key,ctx,d,league):playerPredict(p.history||[],key,ctx);
                 if(!pred||pred.n<3)continue;
-                const common={fixture:d.fixture,league,player:p.name,team:t.name,position:p.position||'',roster:p.matchRoster?(p.starter===true?'Pierwszy skład':'Skład meczowy'):p.inSquad?'Kadra':'Historia – niepotwierdzony',n:pred.n,model:pred.model+(pred.context?' · rywal '+((pred.correction-1)*100).toFixed(0)+'%':'')};
+                const common={fixture:d.fixture,league,player:p.name,playerId:p.id,team:t.name,teamId:t.id,lineMarket:id,position:p.position||'',roster:p.matchRoster?(p.starter===true?'Pierwszy skład':'Skład meczowy'):p.inSquad?'Kadra':'Historia – niepotwierdzony',n:pred.n,model:pred.model+(pred.context?' · rywal '+((pred.correction-1)*100).toFixed(0)+'%':'')};
                 for(const l of lines){
                     const over=pred.p.reduce((s,v,i)=>s+(i>l?v:0),0),freq=pred.empirical.filter(v=>v>l).length/pred.n;
                     if(!Number.isFinite(over))continue;
                     const label=l.toLocaleString('pl-PL'),q=Math.max(0,Math.min(1,over));
-                    scanRows.push({...common,event:name+' — powyżej '+label,p:q,freq},{...common,event:name+' — poniżej '+label,p:1-q,freq:1-freq});added+=2;
+                    scanRows.push({...common,event:name+' — powyżej '+label,p:q,freq,line:l,direction:'over'},{...common,event:name+' — poniżej '+label,p:1-q,freq:1-freq,line:l,direction:'under'});added+=2;
                 }
             }catch(e){}
         }
     }
     return added;
 }
+// Keep raw candidates so changing the threshold instantly chooses a new line.
+// A group covers both Over and Under for one match or player's count market.
+function scanSelectRows(raw,min,minN){
+    const lines=new Map(),other=[];
+    function preferred(r,b){
+        if(!b)return true;
+        const delta=r.p-b.p;
+        if(Math.abs(delta)>1e-12)return delta<0;
+        if(r.n!==b.n)return r.n>b.n;
+        // For equal probabilities on the same side, prefer the tighter line.
+        if(r.direction===b.direction&&r.line!==b.line)return r.direction==='over'?r.line>b.line:r.line<b.line;
+        return r.event.localeCompare(b.event,'pl')<0;
+    }
+    for(const r of raw){
+        if(!Number.isFinite(r.p)||r.p<min||!Number.isFinite(r.n)||r.n<minN||!scanUpcoming(r.fixture))continue;
+        if(!r.lineMarket){other.push(r);continue;}
+        const key=JSON.stringify([String(r.fixture.id),r.league||r.fixture.leagueId||'',r.player==null?null:String(r.teamId??r.team??''),r.player==null?null:String(r.playerId??r.player),r.lineMarket]);
+        if(preferred(r,lines.get(key)))lines.set(key,r);
+    }
+    return [...other,...lines.values()].sort((a,b)=>b.p-a.p||b.n-a.n||a.fixture.kickoff-b.fixture.kickoff||a.event.localeCompare(b.event,'pl'));
+}
 let scanPage=0;
 function scanRender(){
     const el=$('scanResults');el.replaceChildren();if(!scanContext)return;
     const value=Number($('scanMin').value),min=Number.isFinite(value)&&$('scanMin').value!==''?Math.max(0,Math.min(100,value))/100:1,n=Number($('scanSample').value);
-    const rows=scanRows.filter(r=>r.p>=min&&r.n>=n&&scanUpcoming(r.fixture)).sort((a,b)=>b.p-a.p||b.n-a.n||a.fixture.kickoff-b.fixture.kickoff||a.event.localeCompare(b.event));
+    const rows=scanSelectRows(scanRows,min,n);
     const card=document.createElement('div');card.className='card';el.append(card);
     const h=document.createElement('h3');h.textContent=scanDescribe(scanContext);card.append(h);
-    const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' wyników spełnia filtry • '+scanRows.length+' obliczonych • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
+    const note=document.createElement('p');note.className='muted';note.textContent=rows.length+' wyników po wyborze jednej linii na statystykę • '+scanRows.length+' sprawdzonych wariantów • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
     const coverage=Object.values(scanCoverage);if(coverage.length){const p=document.createElement('p');p.className='muted';p.textContent='Dostępność nowych statystyk (min. 3 potwierdzone mecze każdej drużyny): '+coverage.map(x=>x.name+' '+x.available+'/'+x.matches).join(' • ')+'. Braki ESPN nie są liczone jako zero.';card.append(p);}
     if(!rows.length){const p=document.createElement('p');p.textContent='Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
     const table=document.createElement('table'),wrap=document.createElement('div');wrap.className='tablewrap';wrap.append(table);card.append(wrap);
