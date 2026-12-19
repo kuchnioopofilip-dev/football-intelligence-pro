@@ -41,6 +41,7 @@ const scannerPlayerMarkets=playerMarkets.map(([k,n,lines])=>['player:'+k,n,'line
 const scanLines=(a,b)=>Array.from({length:Math.round(b-a)+1},(_,i)=>a+i);
 const scannerLines={goals:scanLines(.5,5.5),goals1:scanLines(.5,2.5),goals2:scanLines(.5,2.5),corners:scanLines(5.5,12.5),corners1:scanLines(.5,8.5),cards:scanLines(.5,6.5),shots:scanLines(10.5,35.5)};
 const scannerExtraCounts={corners1:'Corner Kicks 1H'};
+const scannerHalfMarkets=new Set(['htft','ht','second','btts1','btts2','goals1','goals2']);
 const scannerAdvanced=new Set(['corners','corner1x2','cards','shots',...Object.keys(scannerExtraCounts)]);
 let scanCoverage={};
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
@@ -102,6 +103,26 @@ function scannerConfig(){
 }
 function scanDescribe(c){return c.rank?'Ranking — '+c.rank.label:c.name+' — automatyczny dobór linii i zdarzeń';}
 function scanNeedsDetail(c){return c.markets.some(m=>m[0].startsWith('player:')||scannerAdvanced.has(m[0]));}
+function scanNeedsHalves(c){return c.markets.some(m=>scannerHalfMarkets.has(m[0]));}
+function scanHalfSample(d){
+    const count=rows=>(rows||[]).filter(r=>['Goals 1H','Goals 2H'].every(k=>Number.isFinite(r.own?.[k])&&Number.isFinite(r.opp?.[k]))).length;
+    return Math.min(count(d?.historyH),count(d?.historyA));
+}
+async function scanLoadMatch(c,item,league,detailed){
+    const params={date:c.date,league,id:item.fixture.id,nh:10,na:10,vh:'all',va:'all'};
+    if(detailed)return callApi('analysis',params);
+    const compact=item.data;
+    if(!scanNeedsHalves(c)||scanHalfSample(compact)>=10)return compact;
+    // Keep fast scoreboard history when possible. For half markets, fill missing
+    // period scores with verified summaries, without requesting player statistics.
+    try{
+        const enriched=await callApi('analysis',{...params,halves:'1'});
+        return enriched&&scanHalfSample(enriched)>=scanHalfSample(compact)?enriched:compact;
+    }catch(e){
+        if(compact&&scanHalfSample(compact)>=3)return compact;
+        throw e;
+    }
+}
 function scanUpcoming(f){
     return Number.isFinite(f.kickoff)&&f.kickoff>Date.now()/1000&&!f.finished&&['STATUS_SCHEDULED','STATUS_PRE_GAME','STATUS_DELAYED',''].includes(f.status||'');
 }
@@ -174,7 +195,7 @@ function scanAddMatch(c,d,league){
     if(!scanUpcoming(d.fixture))return 0;
     const model=scanModel(d);if(!model)return 0;
     const entries=scanEntries(c.markets,d,model,c.rank).filter(r=>!c.rank||c.rank.bestScore||c.rank.allScores||r.event===c.rank.event);
-    for(const [k,name] of c.markets)if(Object.hasOwn(scannerExtraCounts,k)){
+    for(const [k,name] of c.markets)if(Object.hasOwn(scannerExtraCounts,k)||scannerHalfMarkets.has(k)){
         const v=scanCoverage[k]||(scanCoverage[k]={matches:0,available:0,name});v.matches++;
         if(entries.some(r=>r.event.startsWith(name+' — ')))v.available++;
     }
@@ -239,8 +260,8 @@ function scanRender(){
     const card=document.createElement('div');card.className='card';el.append(card);
     const h=document.createElement('h3');h.textContent=scanDescribe(scanContext);card.append(h);
     const note=document.createElement('p');note.className='muted';note.textContent=rowCount+' wyników w '+groups.length+' meczach • '+scanRows.length+' sprawdzonych wariantów • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
-    const coverage=Object.values(scanCoverage);if(coverage.length){const p=document.createElement('p');p.className='muted';p.textContent='Dostępność nowych statystyk (min. 3 potwierdzone mecze każdej drużyny): '+coverage.map(x=>x.name+' '+x.available+'/'+x.matches).join(' • ')+'. Braki ESPN nie są liczone jako zero.';card.append(p);}
-    if(!groups.length){const p=document.createElement('p');p.textContent='Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
+    const coverage=Object.values(scanCoverage);if(coverage.length){const p=document.createElement('p');p.className='muted';p.textContent='Dostępność danych (min. 3 potwierdzone mecze każdej drużyny): '+coverage.map(x=>x.name+' '+x.available+'/'+x.matches).join(' • ')+'. Braki ESPN nie są liczone jako zero.';card.append(p);}
+    if(!groups.length){const p=document.createElement('p');p.textContent=scanScheduled===0?'Brak przyszłych spotkań w wybranym dniu i ligach.':scanRows.length===0?'Brak wystarczających danych do wyliczenia wybranych zdarzeń.': 'Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
     const pages=scanGroupPages(groups);scanPage=Math.min(scanPage,pages.length-1);
     let matchIndex=pages.slice(0,scanPage).reduce((sum,page)=>sum+page.length,0);
     for(const g of pages[scanPage]){
@@ -291,7 +312,7 @@ async function scanRun(){
                     if(!scanUpcoming(f)){scanSkipped++;continue;}
                     $('scanStatus').textContent=espnLeagues[league]+' · mecz '+(i+1)+'/'+fixtures.length+' · '+(completed+1)+'/'+leagues.length+' lig';
                     try{
-                        const d=detailed?await callApi('analysis',{date:c.date,league,id:f.id,nh:10,na:10,vh:'all',va:'all'}):item.data;
+                        const d=await scanLoadMatch(c,item,league,detailed);
                         if(token!==scanToken)break;
                         if(!d||!scanUpcoming(d.fixture)){scanMissing++;continue;}
                         let added=0;
