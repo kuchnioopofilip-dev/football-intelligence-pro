@@ -121,13 +121,17 @@ def half_scores(competitor,total):
     # regulation halves and verify their sum against the final score.
     if type(total) is not int or total<0: return None
     lines=competitor.get('linescores')
+    # A confirmed full-time score of zero implies zero in each regulation half.
+    if not lines and total==0: return [0,0]
     if not isinstance(lines,list) or len(lines)!=2: return None
     periods={}
     for i,item in enumerate(lines,1):
         if not isinstance(item,dict): return None
-        try: period=int(item.get('period',i))
+        p=item.get('period',i)
+        if isinstance(p,dict): p=p.get('number',p.get('value'))
+        try: period=int(p)
         except (ValueError,TypeError): return None
-        n=numeric(item.get('value',item.get('displayValue')))
+        n=numeric(item.get('value') if item.get('value') is not None else item.get('displayValue'))
         if period not in (1,2) or period in periods or n is None or not n.is_integer(): return None
         periods[period]=int(n)
     if set(periods)!={1,2} or sum(periods.values())!=total: return None
@@ -766,7 +770,25 @@ def goal_timeline(data,m):
         if any(sum(g['side']==side and g['period']==i+1 for g in goals)!=hs[i] for i in range(2)): return None
     return sorted(goals,key=lambda g:(g['period'],g['minute'],g['added']))
 
-def espn_analyze(league,fid,day,nh,na,vh,va):
+def confirmed_summary_halves(data,match,timeline=None):
+    """Use official period scores or a complete, reconciled scoring timeline."""
+    if not finished(match): return {}
+    try: c=data['header']['competitions'][0]
+    except (KeyError,IndexError,TypeError): return {}
+    if str(c.get('id'))!=str(match['fixture']['id']): return {}
+    confirmed=summary_halves(data,match)
+    existing=match.get('halves',{})
+    if len(confirmed)==2: return confirmed
+    if timeline is None:
+        try: timeline=goal_timeline(data,match)
+        except (TypeError,AttributeError,KeyError,ValueError): timeline=None
+    if timeline is None: return confirmed
+    derived={side:[sum(g['side']==side and g['period']==p for g in timeline) for p in (1,2)] for side in ('home','away')}
+    if any(sum(derived[side])!=match['goals'][side] for side in derived): return confirmed
+    if any(hs!=derived[side] for source in (existing,confirmed) for side,hs in source.items() if side in derived): return confirmed
+    return derived
+
+def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
     cutoff=min(f['fixture']['timestamp'],int(time.time()))
@@ -799,13 +821,15 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
     if league in CUP_HISTORY:
         warnings.append('Historia pucharowa uzupełniona ligami krajowymi ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
     h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
-    selected={m['fixture']['id']:m for m in H+A+h2h}
+    selected={m['fixture']['id']:m for m in H+A+([] if halves_only else h2h)}
     officials={};timelines={}
     ids=list(selected)
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
+    if halves_only: ids=[mid for mid in ids if set(halves[mid])!={'home','away'}]
     def fetch(mid):
         try:
             data=espn(selected[mid]['league']['id'],'summary',event=mid)
+            if halves_only: return mid,{},confirmed_summary_halves(data,selected[mid]),{},None,None,None
             try: players=summary_players(data)
             except (TypeError,AttributeError,KeyError,ValueError): players={}
             try: official=match_referee(data)
@@ -815,7 +839,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             values=espn_stats(data)
             try: add_half_counts(data,values,selected[mid])
             except (TypeError,AttributeError,KeyError,ValueError): pass
-            return mid,values,summary_halves(data,selected[mid]),players,official,timeline,None
+            return mid,values,confirmed_summary_halves(data,selected[mid],timeline),players,official,timeline,None
         except (DataError,TypeError,AttributeError,KeyError,ValueError) as e: return mid,{},{},{},None,None,str(e)
     with ThreadPoolExecutor(max_workers=3) as pool:
         for mid,values,hp,players,official,timeline,error in pool.map(fetch,ids):
@@ -836,6 +860,13 @@ def espn_analyze(league,fid,day,nh,na,vh,va):
             result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'kickoff':m['fixture']['timestamp'],'goalTimeline':[{**g,'side':'own' if g['side']==side else 'opp'} for g in timelines[m['fixture']['id']]] if timelines.get(m['fixture']['id']) is not None else None,'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
+    if halves_only:
+        league_halves=[m['halves'] for m in base_past if set(m.get('halves',{}))=={'home','away'}]
+        league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
+        return {'fixture':fixture_info(f),'strengthHistory':model_history_rows(past),'historyH':eh,'historyA':ea,
+            'halfLeague':{'n':len(league_halves),'sides':league_split},'h':[row(m,h,{}) for m in H],'a':[row(m,a,{}) for m in A],
+            'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),
+            'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1],'warnings':list(dict.fromkeys(warnings))}
     keys=sorted({k for x in eh+ea for side in ('own','opp') for k in x[side]})
     extra=[]
     for k in keys:
@@ -1008,7 +1039,7 @@ $('apiAnalyze').onclick=async()=>{
 function renderHalves(d,model=M,halfLife=get('half',0,100),render=true){
     const target=$('halfOutput');
     if(!model||!d){if(render)target.textContent='Najpierw przeanalizuj mecz.';return null;}
-    const valid=rows=>rows.filter(r=>['Goals 1H','Goals 2H'].every(k=>Number.isFinite(r.own[k])&&Number.isFinite(r.opp[k])));
+    const valid=rows=>(rows||[]).filter(r=>['Goals 1H','Goals 2H'].every(k=>Number.isFinite(r.own?.[k])&&Number.isFinite(r.opp?.[k])));
     const h=valid(d.historyH),a=valid(d.historyA);
     if(h.length<3||a.length<3){
         if(render)target.innerHTML='<div class="notice">Brak wystarczających potwierdzonych wyników połów ESPN: '+h.length+' / '+a.length+' (minimum 3 na drużynę). Prognoza HT/FT nie została wyliczona.</div>';return;
@@ -1258,7 +1289,7 @@ class Handler(BaseHTTPRequestHandler):
                 fid=int(val('id')); nh=int(val('nh','10').replace('all','30')); na=int(val('na','10').replace('all','30'))
                 vh=val('vh','all'); va=val('va','all')
                 if fid<1 or not 1<=nh<=30 or not 1<=na<=30 or vh not in ('all','H','A') or va not in ('all','H','A'): raise ValueError()
-                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va)
+                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va,halves_only=val('halves','0')=='1')
             else:
                 return self.send(404,'{"error":"Nie znaleziono"}')
             self.send(
@@ -1322,6 +1353,7 @@ def startup_probe():
         completed=sorted([m for m in monthly if finished(m)],key=lambda m:m['fixture']['timestamp'],reverse=True)
         if completed:
             sample_data=espn('eng.1','summary',event=completed[0]['fixture']['id'])
+            print(f'ESPN half coverage: scoreboard={sum(set(m.get("halves",{}))=={"home","away"} for m in completed)}/{len(completed)}; summary={len(confirmed_summary_halves(sample_data,completed[0]))}/2',flush=True)
             sample=summary_players(sample_data)
             market_sample=add_half_counts(sample_data,espn_stats(sample_data),completed[0])
             print('ESPN market coverage: '+', '.join(k+'='+str(sum(k in v for v in market_sample.values()))+'/2' for k in ('Corner Kicks','Corner Kicks 1H','Throw-ins','Throw-ins 1H')),flush=True)
