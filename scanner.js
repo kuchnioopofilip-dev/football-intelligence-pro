@@ -48,7 +48,7 @@ let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSk
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
 const scanGroupStyle=document.createElement('style');scanGroupStyle.textContent=`#scanResults .scan-match-group{margin:18px 0;padding-top:14px;border-top:1px solid var(--line)}#scanResults .scan-match-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 10px}#scanResults .scan-match-head h4{font-size:16px;margin:0 0 3px;color:var(--text);font-weight:760}#scanResults .scan-match-head .scan-match-count{white-space:nowrap;color:var(--green);font-size:12px;font-weight:650}#scanResults .scan-match-table td:first-child{min-width:185px;white-space:normal}#scanResults .scan-match-table td:nth-child(3){color:inherit;font-weight:inherit}#scanResults .scan-match-table td.scan-chance{color:#9ef2ce;font-weight:800}#scanResults .scan-match-table .scan-player-name{display:block;color:var(--muted);font-size:11px;line-height:1.45;margin-bottom:3px}#scanResults .scan-match-table .scan-event{font-weight:620}#scanResults .scan-match-table th:nth-child(2){min-width:76px}`;document.head.append(scanGroupStyle);
-scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Tylko spotkania przed rozpoczęciem. Dane ESPN, szacunki modelowe, nie gwarancje wyniku. Skaner pokazuje wszystkie zdarzenia i linie Over/Under spełniające ustawione minimum. Możesz również wybrać ranking konkretnego zdarzenia, np. remisu (X). Wyniki są pogrupowane według meczu, od najwyższego do najniższego prawdopodobieństwa w każdym spotkaniu. Nie pobiera oferty ani kursów bukmachera. Skanowanie szczegółowe wymaga historii każdego meczu.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka / ranking zdarzenia</label><select id="scanMarket"></select></div><div id="scanExactScoreBox" hidden><label for="scanExactScore">Szukany dokładny wynik (gospodarze : goście)</label><select id="scanExactScore"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><p id="scanRankHint" class="muted" hidden>Ranking: domyślnie próg 0%. Mecze są sortowane według najwyższej szansy; przy wszystkich dokładnych wynikach każdy mecz zawiera wyniki od największej do najmniejszej szansy.</p><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div id="scanResults"></div>';
+scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Wybierz statystykę lub ranking i minimalne prawdopodobieństwo. Wszystkie pasujące zdarzenia są pogrupowane według meczu, od najwyższej do najniższej wartości. Tylko przyszłe spotkania; dane ESPN, szacunki modelowe, bez kursów bukmachera.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka / ranking zdarzenia</label><select id="scanMarket"></select></div><div id="scanExactScoreBox" hidden><label for="scanExactScore">Szukany dokładny wynik (gospodarze : goście)</label><select id="scanExactScore"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><p id="scanRankHint" class="muted" hidden>Ranking: domyślnie próg 0%. Mecze są sortowane według najwyższej szansy; przy wszystkich dokładnych wynikach każdy mecz zawiera wyniki od największej do najmniejszej szansy.</p><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div class="card scan-filter-card" id="scanResultFilters" hidden><div class="scan-filter-controls"><div><label for="scanQuery">Szukaj w wynikach</label><input id="scanQuery" type="search" placeholder="Mecz, zawodnik, zdarzenie…"></div><div><label for="scanSort">Sortuj mecze</label><select id="scanSort"><option value="probability">Najwyższa szansa</option><option value="time">Godzina rozpoczęcia</option><option value="name">Alfabetycznie</option></select></div><button id="scanExportCsv" type="button" disabled>Eksport CSV</button></div></div><div id="scanResults"></div>';
 for(const {i,j} of scanScoreOutcomes){const score=i+':'+j;$('scanExactScore').add(new Option(score,score));}
 $('scanExactScore').value='1:1';
 for(const [id,n] of scannerModes)$('scanMode').add(new Option(n,id));
@@ -253,35 +253,78 @@ function scanGroupPages(groups,target=100){
     return pages;
 }
 let scanPage=0;
-function scanRender(){
-    const el=$('scanResults');el.replaceChildren();if(!scanContext)return;
+function scanSearchKey(v){return String(v??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');}
+function scanVisibleGroups(){
     const value=Number($('scanMin').value),min=Number.isFinite(value)&&$('scanMin').value!==''?Math.max(0,Math.min(100,value))/100:1,n=Number($('scanSample').value);
-    const groups=scanGroupRows(scanRows,min,n),rowCount=groups.reduce((sum,g)=>sum+g.rows.length,0);
+    const words=scanSearchKey($('scanQuery').value.trim()).split(/\s+/).filter(Boolean);
+    let groups=scanGroupRows(scanRows,min,n);
+    if(words.length)groups=groups.map(g=>{
+        const f=g.fixture,base=[f.home,f.away,f.league,f.time].filter(Boolean).join(' ');
+        const rows=g.rows.filter(r=>{const hay=scanSearchKey([base,r.event,r.player,r.team,r.model].filter(Boolean).join(' '));return words.every(w=>hay.includes(w));});
+        return {...g,rows};
+    }).filter(g=>g.rows.length);
+    const sort=$('scanSort').value;
+    if(sort==='time')groups.sort((a,b)=>a.fixture.kickoff-b.fixture.kickoff||b.rows[0].p-a.rows[0].p);
+    else if(sort==='name')groups.sort((a,b)=>a.fixture.home.localeCompare(b.fixture.home,'pl')||a.fixture.away.localeCompare(b.fixture.away,'pl'));
+    else groups.sort((a,b)=>b.rows[0].p-a.rows[0].p||a.fixture.kickoff-b.fixture.kickoff||a.key.localeCompare(b.key));
+    return groups;
+}
+function scanCsv(){
+    const groups=scanVisibleGroups();
+    if(!groups.length)return;
+    const safe=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
+    const all=[['data','godzina','liga','gospodarze','goście','zdarzenie','zawodnik','prawdopodobieństwo (%)','obserwacje','historycznie (%)','model']];
+    for(const g of groups)for(const r of g.rows)all.push([g.fixture.date||scanContext.date,g.fixture.time,g.fixture.league,g.fixture.home,g.fixture.away,r.event,r.player||'',Number((r.p*100).toFixed(4)),r.n,Number.isFinite(r.freq)?Number((r.freq*100).toFixed(4)):'',r.model]);
+    const url=URL.createObjectURL(new Blob(['\ufeff'+all.map(r=>r.map(safe).join(';')).join('\n')],{type:'text/csv;charset=utf-8'}));
+    const a=document.createElement('a');a.href=url;a.download='football-skaner-'+scanContext.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function scanRender(){
+    const el=$('scanResults'),filters=$('scanResultFilters');el.replaceChildren();filters.hidden=!scanContext;if(!scanContext)return;
+    const groups=scanVisibleGroups(),rowCount=groups.reduce((sum,g)=>sum+g.rows.length,0);
+    $('scanExportCsv').disabled=!rowCount;
     const card=document.createElement('div');card.className='card';el.append(card);
     const h=document.createElement('h3');h.textContent=scanDescribe(scanContext);card.append(h);
-    const note=document.createElement('p');note.className='muted';note.textContent=rowCount+' wyników w '+groups.length+' meczach • '+scanRows.length+' sprawdzonych wariantów • '+scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Automatyczny wybór modelu tylko przy wystarczającej próbie; szacunki nie są gwarancją.';card.append(note);
+    const summary=document.createElement('div');summary.className='scan-summary-grid';
+    for(const [label,value] of [['Wyniki',rowCount],['Mecze',groups.length],['Sprawdzone warianty',scanRows.length]]){
+        const tile=document.createElement('div');tile.className='scan-summary-tile';
+        const k=document.createElement('small'),v=document.createElement('strong');k.textContent=label;v.textContent=value.toLocaleString('pl-PL');tile.append(k,v);summary.append(tile);
+    }
+    card.append(summary);
+    const note=document.createElement('p');note.className='muted';note.textContent=scanScheduled+' przyszłych meczów • '+scanMissing+' meczów bez wymaganych danych. Prawdopodobieństwa zawodników są warunkowe względem występu. Szacunki modelowe, nie gwarancja wyniku.';card.append(note);
     const coverage=Object.values(scanCoverage);if(coverage.length){const p=document.createElement('p');p.className='muted';p.textContent='Dostępność danych (min. 3 potwierdzone mecze każdej drużyny): '+coverage.map(x=>x.name+' '+x.available+'/'+x.matches).join(' • ')+'. Braki ESPN nie są liczone jako zero.';card.append(p);}
-    if(!groups.length){const p=document.createElement('p');p.textContent=scanScheduled===0?'Brak przyszłych spotkań w wybranym dniu i ligach.':scanRows.length===0?'Brak wystarczających danych do wyliczenia wybranych zdarzeń.': 'Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';card.append(p);return;}
+    if(!groups.length){
+        const p=document.createElement('div');p.className='dash-empty';
+        p.textContent=scanBusy?'Skan w toku. Wyniki pojawią się w miarę pobierania danych.':scanScheduled===0?'Brak przyszłych spotkań w wybranym dniu i ligach.':scanRows.length===0?'Brak wystarczających danych do wyliczenia wybranych zdarzeń.':$('scanQuery').value.trim()?'Brak wyników dla wpisanego wyszukiwania i filtrów.':'Brak wyników spełniających filtry. Zmień próg lub liczbę obserwacji.';
+        card.append(p);return;
+    }
     const pages=scanGroupPages(groups);scanPage=Math.min(scanPage,pages.length-1);
     let matchIndex=pages.slice(0,scanPage).reduce((sum,page)=>sum+page.length,0);
+    const ranked=scanContext.rank&&$('scanSort').value==='probability';
     for(const g of pages[scanPage]){
         const f=g.fixture,block=document.createElement('div');block.className='scan-match-group';card.append(block);
         const heading=document.createElement('div');heading.className='scan-match-head';
-        const info=document.createElement('div'),name=document.createElement('h4');name.textContent=(scanContext.rank?(++matchIndex)+'. ':'')+f.home+' – '+f.away;info.append(name);
+        const info=document.createElement('div'),name=document.createElement('h4');name.textContent=(ranked?(++matchIndex)+'. ':'')+f.home+' – '+f.away;info.append(name);
         const detail=document.createElement('div');detail.className='muted';detail.textContent=[f.time,f.league].filter(Boolean).join(' | ');info.append(detail);
-        const count=document.createElement('span');count.className='scan-match-count';count.textContent=g.rows.length+' '+(g.rows.length===1?'zdarzenie':g.rows.length%10>=2&&g.rows.length%10<=4&&!(g.rows.length%100>=12&&g.rows.length%100<=14)?'zdarzenia':'zdarzeń');heading.append(info,count);block.append(heading);
+        const tools=document.createElement('div');tools.className='scan-match-tools';
+        const count=document.createElement('span');count.className='scan-match-count';count.textContent=g.rows.length+' '+(g.rows.length===1?'zdarzenie':g.rows.length%10>=2&&g.rows.length%10<=4&&!(g.rows.length%100>=12&&g.rows.length%100<=14)?'zdarzenia':'zdarzeń');tools.append(count);
+        const open=document.createElement('button');open.type='button';open.textContent='Otwórz analizę';open.onclick=()=>typeof fiOpenMatch==='function'&&fiOpenMatch({...f,date:f.date||scanContext.date},g.rows[0].league||f.leagueId);tools.append(open);
+        heading.append(info,tools);block.append(heading);
         const table=document.createElement('table'),wrap=document.createElement('div');table.className='scan-match-table';wrap.className='tablewrap';wrap.append(table);block.append(wrap);
         const head=document.createElement('tr');for(const label of ['Zdarzenie','Szansa','Próba','Historycznie','Model']){const th=document.createElement('th');th.textContent=label;th.scope='col';head.append(th);}table.append(head);
         for(const r of g.rows){
             const tr=document.createElement('tr'),td=document.createElement('td');
             if(r.player){const who=document.createElement('span');who.className='scan-player-name';who.textContent=[r.player,r.team,r.roster].filter(Boolean).join(' · ');td.append(who);}
             const event=document.createElement('span');event.className='scan-event';event.textContent=r.event;td.append(event);tr.append(td);
-            const prob=document.createElement('td');prob.className='scan-chance';prob.textContent=r.event.startsWith('Dokładny wynik — ')&&r.p>0&&r.p<.00005?'<0,01%':pct(r.p);tr.append(prob);
-            for(const v of [String(r.n),Number.isFinite(r.freq)?pct(r.freq):'—',r.model]){const cell=document.createElement('td');cell.textContent=v;tr.append(cell);}
+            const prob=document.createElement('td');prob.className='scan-chance';prob.dataset.label='Szansa';
+            const pwrap=document.createElement('div');pwrap.className='scan-prob-wrap';
+            const rate=document.createElement('span');rate.textContent=r.event.startsWith('Dokładny wynik — ')&&r.p>0&&r.p<.00005?'<0,01%':pct(r.p);
+            const track=document.createElement('div');track.className='scan-prob-track';track.setAttribute('aria-hidden','true');
+            const fill=document.createElement('span');fill.className='scan-prob-fill';fill.style.width=Math.max(0,Math.min(100,r.p*100))+'%';track.append(fill);pwrap.append(rate,track);prob.append(pwrap);tr.append(prob);
+            for(const [label,v] of [['Próba',String(r.n)],['Historycznie',Number.isFinite(r.freq)?pct(r.freq):'—'],['Model',r.model]]){const cell=document.createElement('td');cell.dataset.label=label;cell.textContent=v;tr.append(cell);}
             table.append(tr);
         }
     }
-    if(pages.length>1){const bar=document.createElement('div');bar.className='actions';const prev=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');prev.textContent='Poprzednia';next.textContent='Następna';label.textContent='Strona '+(scanPage+1)+' / '+pages.length;prev.disabled=scanPage===0;next.disabled=scanPage>=pages.length-1;prev.onclick=()=>{scanPage--;scanRender();};next.onclick=()=>{scanPage++;scanRender();};bar.append(prev,label,next);card.append(bar);}
+    if(pages.length>1){const bar=document.createElement('div');bar.className='actions scan-pager';const prev=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');prev.textContent='Poprzednia';next.textContent='Następna';label.textContent='Strona '+(scanPage+1)+' / '+pages.length;prev.disabled=scanPage===0;next.disabled=scanPage>=pages.length-1;const jump=()=>{scanRender();$('scanResults').scrollIntoView({block:'start'});};prev.onclick=()=>{scanPage--;jump();};next.onclick=()=>{scanPage++;jump();};bar.append(prev,label,next);card.append(bar);}
 }
 function scanLock(on){
     scanBusy=on;for(const id of ['scanMode','scanDate','scanLeague','scanMarket','scanExactScore','scanRoster','scanStart'])$(id).disabled=on;
@@ -291,7 +334,7 @@ async function scanRun(){
     if(scanBusy)return;
     let c;try{c=scannerConfig();}catch(e){$('scanStatus').textContent=e.message;return;}
     const token=++scanToken;
-    scanContext=c;scanPage=0;scanCoverage={};scanRows=[];scanErrors=[];scanMissing=0;scanSkipped=0;scanScheduled=0;scanLock(true);scanRender();
+    scanContext=c;scanPage=0;$('scanQuery').value='';scanCoverage={};scanRows=[];scanErrors=[];scanMissing=0;scanSkipped=0;scanScheduled=0;scanLock(true);scanRender();
     const leagues=c.league==='all'?Object.keys(espnLeagues):[c.league];
     $('scanProgress').max=leagues.length;$('scanProgress').value=0;
     let completed=0;
@@ -334,11 +377,14 @@ async function scanRun(){
         scanRender();
     }
 }
-function scanChangeSelection(reset){scannerFields(reset);scanContext=null;scanPage=0;$('scanResults').replaceChildren();$('scanStatus').textContent='Ustaw filtry i uruchom skaner.';}
+function scanChangeSelection(reset){scannerFields(reset);scanContext=null;scanPage=0;$('scanQuery').value='';$('scanResultFilters').hidden=true;$('scanResults').replaceChildren();$('scanStatus').textContent='Ustaw filtry i uruchom skaner.';}
 $('scanMode').onchange=()=>scanChangeSelection(true);
 $('scanMarket').onchange=()=>scanChangeSelection(false);
 $('scanExactScore').onchange=()=>scanChangeSelection(false);
+$('scanDate').onchange=()=>scanChangeSelection(false);$('scanLeague').onchange=()=>scanChangeSelection(false);$('scanRoster').onchange=()=>scanChangeSelection(false);
+$('scanQuery').oninput=()=>{scanPage=0;scanRender();};$('scanSort').onchange=()=>{scanPage=0;scanRender();};$('scanExportCsv').onclick=scanCsv;
 $('scanStart').onclick=scanRun;
 $('scanStop').onclick=()=>{scanToken++;$('scanStop').disabled=true;$('scanStatus').textContent='Przerwanie po zakończeniu bieżącego pobrania…';};
 for(const id of ['scanMin','scanSample'])$(id).oninput=()=>{scanPage=0;scanRender();};
 scannerFields(true);
+
