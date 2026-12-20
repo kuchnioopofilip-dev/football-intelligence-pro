@@ -104,13 +104,139 @@ function bjParse(raw){
  out.notes.push('Rozpoznanie automatyczne może pomylić kurs z inną liczbą. Zweryfikuj zdarzenia i kwoty przed zapisaniem.');
  return out;
 }
+// Superbet mobile receipts have one card per selection: kickoff, two teams,
+// selection, market and odds. Parse the card instead of arbitrary nearby numbers.
+function bjSuperbetLayout(raw){
+ const s=bjOCRNameKey(raw);
+ return (/aktywny\s*kupon|rozliczony\s*kupon/.test(s)&&/\b(?:komentarze|dodaj|superbonus|gotowka)\b/.test(s))||
+  (/\bgotowka\b/.test(s)&&/\b(?:wklad|superbonus|pot\.?\s*wyplata)\b/.test(s))||
+  (/\bsuperbet\b/.test(s)&&/\bdodaj\b/.test(s)&&/\b(?:dzis|jutro)\b/.test(s));
+}
+const bjSBMonths={sty:1,lut:2,mar:3,kwi:4,maj:5,cze:6,lip:7,sie:8,wrz:9,paz:10,lis:11,gru:12};
+const bjSBRef=/\b([A-Z0-9]{3,8}-[A-Z0-9]{4,12})\b/i;
+function bjSBTime(line){
+ const s=bjOCRNameKey(line);
+ return /^(?:(?:dzis|dzisiaj|jutro|pojutrze)[,.\s]+|\d{1,2}\s+(?:sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paz|lis|gru)[a-z]*[,.\s]+|\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?[,.\s]+)\d{1,2}:\d{2}\b/.test(s);
+}
+function bjSBBoundary(line){
+ const s=bjOCRNameKey(line);
+ return bjSBTime(line)||bjSBRef.test(line)||/\bdodaj\s*$/.test(s)||/^(?:kurs(?:\s|$)|gotowka\b|wklad\b|superbonus\b|pot\.?\s*wyplata\b|kwota cash out\b|zysk\/strata\b|status\b|aktywny\s*kupon\b|rozliczony\s*kupon\b|home\s+live|wyzwania\b)/.test(s);
+}
+function bjSBTeam(line){
+ if(!line)return '';
+ const result=String(line).replace(/\s+(?:cx|ex|c[><\[\]]+|[©®™])\s*$/i,'').trim(),key=bjOCRNameKey(result);
+ if(!/\p{L}/u.test(result)||result.length>90||bjSBBoundary(result)||bjOCRGeneric(result)||/^(?:liczba|suma|komentarze|zaklady|home|live|sport|kupony|gry|wyzwania)\b/.test(key)||/\b(?:home live|live sport|sport kupony)\b/.test(key))return '';
+ return result.replace(/^[^\p{L}\p{N}]+/u,'').trim();
+}
+function bjSBPolish(s){
+ return String(s).replace(/\bponizej\b/gi,'poniżej').replace(/\bpowyzej\b/gi,'powyżej').replace(/\brzutow\b/gi,'rzutów').replace(/\broznych\b/gi,'rożnych').replace(/\bzoltych\b/gi,'żółtych').replace(/\bzolte\b/gi,'żółte').replace(/\bdruzyn(y|a)?\b/gi,m=>m.replace(/druzyn/i,'drużyn')).replace(/\s+[.,;·]\s*$/,'').trim();
+}
+function bjSBMarket(line){
+ return /^(?:liczba|suma|dokladna liczba|wynik meczu|wynik polowy|zwyciezca meczu|strzeli|rzuty rozne|gole w |kartki w |obie druzyny|handicap|strzaly|strzaly celne)\b/.test(bjOCRNameKey(line));
+}
+function bjSBOdds(line){
+ const m=String(line).match(/^(?:(.*?)\s+)?(\d{1,4}[.,]\d{2,4})\s*[.,;·]?\s*$/);
+ if(!m)return null;
+ const odds=bjNumber(m[2]),prefix=(m[1]||'').trim();
+ if(odds===null||odds<1||odds>10000)return null;
+ // "Poniżej 2.50" alone is a selection, not an offered price.
+ if(/^(?:ponizej|powyzej|over|under|handicap)$/.test(bjOCRNameKey(prefix)))return null;
+ return {odds,prefix};
+}
+function bjSBCard(lines){
+ if(lines.length<2)return null;
+ let match='',start=0;
+ const a=bjSBTeam(lines[0]),b=bjSBTeam(lines[1]);
+ if(a&&bjOCRMatchLine(a)){match=a;start=1;}
+ else if(a&&b){match=a+' – '+b;start=2;}
+ else return null;
+ const body=lines.slice(start),candidates=[];
+ for(let i=0;i<body.length;i++){
+  const p=bjSBOdds(body[i]);
+  if(p)candidates.push({...p,index:i});
+ }
+ if(candidates.length!==1)return null;
+ const {odds,prefix,index}=candidates[0];
+ const others=body.filter((_,i)=>i!==index).filter(l=>!bjSBBoundary(l)&&!bjSBOdds(l)&&/\p{L}|\d/u.test(l));
+ let selection=prefix,market='';
+ if(prefix&&bjSBMarket(prefix)){
+  market=prefix;selection=others.find(x=>!bjSBMarket(x))||'';
+ }else{
+  if(!selection)selection=others.find(x=>!bjSBMarket(x))||'';
+  market=others.find(x=>x!==selection&&bjSBMarket(x))||'';
+ }
+ if(!selection&&!market)return null;
+ // Only a named, complete match/market is accepted; footer and totals never are legs.
+ const name=[match,bjSBPolish(market),bjSBPolish(selection)].filter(Boolean).join(' · ');
+ return {name,odds};
+}
+function bjParseSuperbet(raw){
+ const lines=String(raw).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),keys=lines.map(bjOCRNameKey);
+ const out={legs:[],notes:[],stake:null,odds:null,potential:null,payout:null,status:'pending',book:'Superbet',date:null,ref:'',superbet:true,statusKnown:keys.some(s=>/aktywny\s*kupon/.test(s))};
+ let summary=lines.findIndex((l,i)=>bjSBRef.test(l)&&(/\b\d{1,2}\s+(?:sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paz|lis|gru)\s+20\d{2}\b/.test(keys[i]+' '+(keys[i+1]||''))||keys.slice(i+1,i+5).some(s=>/^kurs\b|^gotowka\b/.test(s))));
+ if(summary>=0){
+  out.ref=lines[summary].match(bjSBRef)[1].toUpperCase();
+  const dm=(keys[summary]+' '+(keys[summary+1]||'')).match(/\b(\d{1,2})\s+(sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paz|lis|gru)\s+(20\d{2})\b/);
+  if(dm){const d=dm[3]+'-'+String(bjSBMonths[dm[2]]).padStart(2,'0')+'-'+dm[1].padStart(2,'0');if(bjValidDate(d))out.date=d;}
+ }
+ if(summary<0){
+  const cash=keys.findIndex(s=>/^gotowka\b/.test(s));
+  if(cash>=0){summary=cash;for(let i=cash-1;i>=Math.max(0,cash-4);i--)if(/^kurs\b/.test(keys[i])){summary=i;break;}}
+ }
+ const stop=summary<0?lines.length:summary;
+ let incomplete=0;
+ for(let i=0;i<stop;i++){
+  if(!bjSBTime(lines[i]))continue;
+  let end=i+1;
+  while(end<stop&&end<i+15&&!bjSBBoundary(lines[end]))end++;
+  const leg=bjSBCard(lines.slice(i+1,end));
+  if(leg){if(!out.legs.some(x=>bjOCREventKey(x)===bjOCREventKey(leg)))out.legs.push(leg);}
+  else incomplete++;
+  i=end-1;
+ }
+ // Financial values are read only from labelled fields in the footer.
+ if(summary>=0){
+  function value(label,price=false){
+   const pattern=price?/\d{1,7}(?:[.,]\d{1,4})?/:/\d{1,3}(?:[ .]\d{3})+(?:,\d{2})|\d+(?:[.,]\d{1,2})?/;
+   for(let i=summary;i<lines.length;i++){
+    const m=keys[i].match(label);if(!m)continue;
+    // Find digits in the raw labelled row to preserve decimal punctuation.
+    let number=lines[i].match(pattern);
+    if(!number&&lines[i+1]&&/^[\s\d.,]+(?:PLN|zł)?\s*$/i.test(lines[i+1]))number=lines[i+1].match(pattern);
+    if(number){
+     const n=bjNumber(number[0].includes(',')?number[0].replace(/\.(?=\d{3}(?:[. ,]|$))/g,''):number[0]);
+     if(n!==null&&(price?n>=1&&n<=1e9:n>=0&&n<=1e12))return n;
+    }
+   }
+   return null;
+  }
+  out.stake=value(/^gotowka(?:\s|:|$)/);
+  out.odds=value(/^kurs(?:\s*(?:laczny|calkowity|kuponu))?(?:\s|:|$)/,true);
+  out.potential=value(/^pot(?:\.|\s)?\s*wyplata(?:\s|:|$)|^potencjalna\s*wyplata(?:\s|:|$)/);
+  // A Cash Out offer is NOT a paid payout. Require an explicit settled status.
+  if(!keys.some(s=>/aktywny\s*kupon/.test(s))){
+   const si=keys.findIndex((s,i)=>i>=summary&&/^status(?:\s|:|$)/.test(s));
+   const status=si>=0?(keys[si]+' '+(keys[si+1]||'')):'';
+   if(/\bprzegrany\b/.test(status)){out.status='lost';out.payout=0;}
+   else if(/\bwygrany\b/.test(status))out.status='won';
+   else if(/\bzwrot\b/.test(status))out.status='void';
+   else if(/\bcash\s*out\b/.test(status))out.status='cashout';
+   if(out.status!=='pending')out.statusKnown=true;
+   if(out.status!=='pending'&&out.status!=='lost')out.payout=value(/^wyplacono(?:\s|:|$)|^faktyczna\s*wyplata(?:\s|:|$)|^wyplata\s*faktyczna(?:\s|:|$)/);
+  }
+ }
+ if(incomplete)out.notes.push('Pominięto '+incomplete+' niepełnych kart meczu. Dołącz zdjęcie, na którym widać obie drużyny, typ i kurs.');
+ else if(summary<0&&!out.legs.length)out.notes.push('Na jednym ze zdjęć nie znaleziono pełnej karty meczu. Sprawdź, czy widać datę, obie drużyny, typ i kurs.');
+ return out;
+}
 function bjParseMany(pages){
- const parts=pages.map(bjParse),out={legs:[],notes:[],stake:null,odds:null,potential:null,payout:null,status:'pending',book:'',date:null,ref:'',duplicates:0,conflicts:[]};
+ const sb=pages.some(bjSuperbetLayout);
+ const parts=pages.map(p=>sb?bjParseSuperbet(p):bjParse(p)),out={legs:[],notes:[],stake:null,odds:null,potential:null,payout:null,status:'pending',book:'',date:null,ref:'',duplicates:0,conflicts:[],statusKnown:false};
  const fields={stake:'stawka',odds:'kurs łączny',potential:'potencjalna wypłata',payout:'faktyczna wypłata',book:'bukmacher',ref:'numer kuponu',date:'data',status:'status'};
  for(const [key,label] of Object.entries(fields)){
-  const values=parts.map(p=>p[key]).filter(v=>v!==null&&v!==''&&(key!=='status'||v!=='pending'));
+  const values=parts.filter(p=>key!=='status'||p.statusKnown||p.status!=='pending').map(p=>p[key]).filter(v=>v!==null&&v!=='');
   const unique=[...new Map(values.map(v=>[typeof v==='string'?v.toLowerCase():v,v])).values()];
-  if(unique.length===1)out[key]=unique[0];
+  if(unique.length===1){out[key]=unique[0];if(key==='status')out.statusKnown=true;}
   else if(unique.length>1)out.conflicts.push(label);
  }
  const seen=new Set(),byName=new Map();let genericRepeat=false,differentOdds=false;
@@ -122,6 +248,11 @@ function bjParseMany(pages){
   if(previous!==undefined&&previous!==leg.odds)differentOdds=true;
   seen.add(key);byName.set(name,leg.odds);out.legs.push(leg);
  }
+ if(sb){
+  for(const note of new Set(parts.filter(p=>p.superbet).flatMap(p=>p.notes)))out.notes.push(note);
+  const product=bjProduct(out.legs);
+  if(out.odds!==null&&product!==null&&Number.isFinite(product)&&Math.abs(product-out.odds)>Math.max(.02,.005*out.odds))out.notes.push('Iloczyn kursów zdarzeń różni się od kursu kuponu. Sprawdź, czy przesłano wszystkie karty i czy kursy są poprawne.');
+ }
  if(out.conflicts.length)out.notes.push('Sprzeczne dane na zdjęciach: '+out.conflicts.join(', ')+'. Sprawdź te pola; nie zastąpiono ich niepewną wartością.');
  if(genericRepeat)out.notes.push('Powtórzone ogólne typy bez nazwy meczu pozostawiono do ręcznej weryfikacji.');
  if(differentOdds)out.notes.push('Niektóre podobne zdarzenia mają różne kursy — sprawdź, czy są osobnymi typami.');
@@ -131,7 +262,7 @@ function bjParseMany(pages){
 function bjOCRTextPages(raw){return String(raw??'').split(/^--- Zdjęcie \d+ ---\s*$/m).map(s=>s.trim()).filter(Boolean);}
 const bjSection=$('journal');
 bjSection.innerHTML='<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div><h2 style="margin-bottom:4px">Bet Journal</h2><small>Twój prywatny rejestr kuponów</small></div><button id="bjNew" class="primary" type="button">+ Dodaj kupon</button></div><p class="muted">Dane zapisane na tym urządzeniu. Rozliczenia według rzeczywistej wypłaty, bez prognoz zysku. Zrób kopię JSON przed czyszczeniem danych przeglądarki.</p><div id="bjCapitalOverview"></div><div id="bjTotals"></div></div><div class="card"><h2>Kapitał i operacje</h2><p class="muted">Saldo początkowe to kwota przed pierwszym zapisanym kuponem. Wpłaty zapisuj tylko te późniejsze, żeby nie policzyć tej samej kwoty dwa razy.</p><div class="bj-capital-opening"><div><label for="bjOpening">Saldo początkowe (zł)</label><input id="bjOpening" inputmode="decimal" placeholder="np. 100,00"></div><button id="bjSaveOpening" class="primary" type="button">Zapisz saldo</button></div><div class="bj-transfer-form"><h3 id="bjTransferTitle">Dodaj operację</h3><div class="grid"><div><label for="bjTransferKind">Rodzaj</label><select id="bjTransferKind"><option value="deposit">Wpłata na konto</option><option value="withdrawal">Wypłata z konta</option></select></div><div><label for="bjTransferDate">Data</label><input id="bjTransferDate" type="date"></div><div><label for="bjTransferAmount">Kwota (zł)</label><input id="bjTransferAmount" inputmode="decimal" placeholder="np. 50,00"></div></div><div class="actions"><button id="bjSaveTransfer" class="primary" type="button">Dodaj operację</button><button id="bjCancelTransfer" type="button" hidden>Anuluj edycję</button></div></div><p id="bjCapitalStatus" class="muted" role="status"></p><h3>Historia wpłat i wypłat</h3><div id="bjTransferList"></div></div><div class="card"><h2 style="color:#67d0cb">Kalendarz zysków i strat</h2><small>Dotknij dnia, aby zobaczyć rozliczenia.</small><div class="bj-month"><button id="bjPrev" aria-label="Poprzedni miesiąc">‹</button><strong id="bjMonth"></strong><button id="bjNext" aria-label="Następny miesiąc">›</button></div><div id="bjMonthStats"></div><div id="bjCalendar"></div><div id="bjDay"></div></div><div class="card" id="bjFormCard" hidden><h2 id="bjFormTitle">Nowy kupon</h2><label for="bjImage">Zdjęcia jednego kuponu (możesz dodać kilka)</label><input id="bjImage" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple><div id="bjOCRQueue"></div><div class="actions"><button id="bjRead" type="button" class="primary" disabled>Odczytaj wszystkie zdjęcia</button><button id="bjClearImages" type="button" hidden>Wyczyść zdjęcia</button></div><p class="muted" id="bjOCRStatus" role="status" aria-live="polite">Wybierz wszystkie zrzuty razem lub dodawaj je po kolei. Odczyt uzupełnia jeden kupon. Zdjęcia są przetwarzane w przeglądarce.</p><details><summary>Tekst odczytany / wklejony</summary><textarea id="bjOCRText" placeholder="Tutaj pojawi się odczyt OCR. Możesz również wkleić tekst kuponu."></textarea><button id="bjParse" type="button">Wypełnij pola z tekstu</button></details><div class="grid"><div><label>Data zawarcia</label><input id="bjDate" type="date"></div><div><label>Bukmacher</label><input id="bjBook" maxlength="100"></div><div><label>Numer kuponu (opcjonalnie)</label><input id="bjRef" maxlength="100"></div><div><label>Sport</label><select id="bjSport"><option>Piłka nożna</option><option>NBA / koszykówka</option><option>Inny / mieszany</option></select></div><div><label>Rodzaj kuponu</label><select id="bjKind"><option value="multi">AKO</option><option value="single">Singiel</option></select></div><div><label>Stawka faktycznie zapłacona (zł)</label><input id="bjStake" inputmode="decimal" placeholder="np. 20,00"></div></div><h3 style="margin-top:16px">Zdarzenia i kursy</h3><div id="bjLegs"></div><button id="bjAddLeg" type="button">+ Dodaj zdarzenie</button><div class="grid"><div><label>Kurs łączny z kuponu</label><input id="bjOdds" inputmode="decimal" placeholder="Automatyczny z kursów"></div><div><label>Potencjalna wypłata z kuponu (opcjonalnie)</label><input id="bjPotential" inputmode="decimal"></div></div><div id="bjCalc"></div><div class="grid"><div><label>Status</label><select id="bjStatus"></select></div><div><label>Data rozliczenia</label><input id="bjSettled" type="date"></div><div><label>Faktyczna wypłata (zł)</label><input id="bjPayout" inputmode="decimal" placeholder="Kwota otrzymana"></div></div><label>Notatka</label><textarea id="bjNote" style="min-height:60px"></textarea><div class="actions"><button id="bjSave" class="primary" type="button">Zapisz kupon</button><button id="bjCancel" type="button">Anuluj</button></div><p id="bjFormError" class="error" role="status"></p></div><div class="card"><h2>Historia kuponów</h2><div class="grid"><div><label>Status</label><select id="bjFilter"><option value="all">Wszystkie</option></select></div><div><label>Szukaj</label><input id="bjSearch" placeholder="Bukmacher, mecz, numer"></div></div><div id="bjList"></div></div><div class="card"><h3>Kopia danych</h3><div class="actions"><button id="bjExport">Eksport JSON</button><button id="bjCsv">Eksport kuponów CSV</button></div><label>Import kopii JSON (kupony i kapitał; scala bez nadpisywania)</label><input id="bjImport" type="file" accept=".json,application/json"><p id="bjBackupStatus" class="muted"></p></div>';
-const bjStyle=document.createElement('style');bjStyle.textContent='.bj-month{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:18px 0}.bj-month strong{font-size:20px;text-align:center}.bj-month button{padding:8px 15px;font-size:22px}.bj-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.bj-day{min-width:0;padding:7px 1px;min-height:55px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;font-size:13px;border-radius:10px;font-variant-numeric:tabular-nums}.bj-day small{font-size:clamp(9px,2.1vw,12px);color:inherit;max-width:100%;overflow:hidden;text-overflow:ellipsis}.bj-day.bj-positive{background:#236e5a;color:#c5ffe8}.bj-day.bj-negative{background:#79343e;color:#ffe0e4}.bj-day.bj-neutral{background:#29384b}.bj-day[aria-pressed=true]{outline:2px solid #67d0cb}.bj-day.bj-out{opacity:.35}.bj-leg{display:grid;grid-template-columns:minmax(0,1fr) 85px 40px;gap:6px;margin:7px 0}.bj-leg button{padding:8px 0}.bj-ticket{border:1px solid var(--line);border-radius:11px;padding:12px;margin:10px 0}.bj-ticket h4{margin:0 0 8px;overflow-wrap:anywhere}.bj-ticket details{margin:10px 0}.bj-capital-opening{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.bj-capital-opening>div{flex:1;min-width:170px}.bj-capital-opening>button{flex:0 0 auto}.bj-transfer-form{border-top:1px solid var(--line);padding-top:12px}.bj-transfer-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding:11px 0}.bj-transfer-row .actions{margin:0;gap:7px}.bj-transfer-row button{font-size:12px;padding:7px 10px}.bj-transfer-name{font-weight:650}.bj-capital-note{margin-top:5px;margin-bottom:14px}.bj-ocr-file{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}.bj-ocr-file>div{min-width:0;overflow-wrap:anywhere;flex:1}.bj-ocr-file button{flex:none;padding:6px 10px;font-size:12px}.bj-ocr-count{margin:8px 0 3px}#journal [hidden]{display:none!important}';document.head.append(bjStyle);
+const bjStyle=document.createElement('style');bjStyle.textContent='.bj-month{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:18px 0}.bj-month strong{font-size:20px;text-align:center}.bj-month button{padding:8px 15px;font-size:22px}.bj-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.bj-day{min-width:0;padding:7px 1px;min-height:55px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;font-size:13px;border-radius:10px;font-variant-numeric:tabular-nums}.bj-day small{font-size:clamp(9px,2.1vw,12px);color:inherit;max-width:100%;overflow:hidden;text-overflow:ellipsis}.bj-day.bj-positive{background:#236e5a;color:#c5ffe8}.bj-day.bj-negative{background:#79343e;color:#ffe0e4}.bj-day.bj-neutral{background:#29384b}.bj-day[aria-pressed=true]{outline:2px solid #67d0cb}.bj-day.bj-out{opacity:.35}.bj-leg{display:grid;grid-template-columns:minmax(0,1fr) 85px 40px;gap:6px;margin:7px 0}.bj-leg textarea{min-height:84px;resize:vertical;line-height:1.35;overflow-wrap:anywhere}.bj-leg{align-items:center}.bj-leg button{padding:8px 0}.bj-ticket{border:1px solid var(--line);border-radius:11px;padding:12px;margin:10px 0}.bj-ticket h4{margin:0 0 8px;overflow-wrap:anywhere}.bj-ticket details{margin:10px 0}.bj-capital-opening{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.bj-capital-opening>div{flex:1;min-width:170px}.bj-capital-opening>button{flex:0 0 auto}.bj-transfer-form{border-top:1px solid var(--line);padding-top:12px}.bj-transfer-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding:11px 0}.bj-transfer-row .actions{margin:0;gap:7px}.bj-transfer-row button{font-size:12px;padding:7px 10px}.bj-transfer-name{font-weight:650}.bj-capital-note{margin-top:5px;margin-bottom:14px}.bj-ocr-file{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}.bj-ocr-file>div{min-width:0;overflow-wrap:anywhere;flex:1}.bj-ocr-file button{flex:none;padding:6px 10px;font-size:12px}.bj-ocr-count{margin:8px 0 3px}#journal [hidden]{display:none!important}';document.head.append(bjStyle);
 let bjBets=[],bjCapital=bjCapitalEmpty(),bjTransferEdit=null,bjStorageOk=true,bjEdit=null,bjMonthDate=archiveToday().slice(0,7),bjSelectedDay=null,bjOCRBusy=false,bjOCRLoad=null,bjOCRQueue=[],bjOCRSequence=0;
 try{const raw=localStorage.getItem(bjKey);if(raw){const d=bjReadBackup(JSON.parse(raw),true);bjBets=d.bets;bjCapital=d.capital;}}catch(e){bjStorageOk=false;$('bjBackupStatus').textContent='Nie można odczytać lokalnych danych. Zapis wyłączony, aby nie nadpisać kopii.';}
 function bjPersist(next,capital=bjCapital){if(!bjStorageOk)throw Error('Zapis lokalny niedostępny. Wyeksportuj dane i sprawdź ustawienia przeglądarki.');const valid=bjValidateCapital(capital);try{localStorage.setItem(bjKey,JSON.stringify({version:2,bets:next,capital:valid}));bjBets=next;bjCapital=valid;}catch(e){throw Error('Nie udało się zapisać. Pamięć przeglądarki może być pełna lub zablokowana.');}}
@@ -181,7 +312,7 @@ function bjRender(){
 }
 function bjRenderDay(){const d=bjSelectedDay;if(!d){$('bjDay').textContent='Wybierz dzień.';return;}const r=bjBets.filter(b=>b.settled===d||(b.status==='pending'&&b.date===d));$('bjDay').innerHTML='<h3>'+esc(d)+'</h3>'+(r.length?r.map(bjTicket).join(''):'<p class="muted">Brak zapisów tego dnia.</p>');}
 function bjRenderList(){const f=$('bjFilter').value,q=$('bjSearch').value.toLowerCase(),rows=bjBets.filter(b=>(f==='all'||f===b.status)&&[b.book,b.ref,b.sport,b.note,...b.legs.map(l=>l.name)].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));$('bjList').innerHTML=rows.length?rows.map(bjTicket).join(''):'<p class="muted">Nie ma jeszcze kuponów w tym widoku.</p>';}
-function bjAddLeg(name='',odds=null){const d=document.createElement('div');d.className='bj-leg';d.innerHTML='<input aria-label="Zdarzenie / typ" placeholder="Mecz i typ" maxlength="500"><input aria-label="Kurs zdarzenia" inputmode="decimal" placeholder="Kurs"><button type="button" aria-label="Usuń zdarzenie">×</button>';d.children[0].value=name;d.children[1].value=odds??'';d.children[1].oninput=bjCalc;d.children[2].onclick=()=>{d.remove();bjCalc();};$('bjLegs').append(d);}
+function bjAddLeg(name='',odds=null){const d=document.createElement('div');d.className='bj-leg';d.innerHTML='<textarea aria-label="Zdarzenie / typ" placeholder="Mecz i typ" rows="3" maxlength="500"></textarea><input aria-label="Kurs zdarzenia" inputmode="decimal" placeholder="Kurs"><button type="button" aria-label="Usuń zdarzenie">×</button>';d.children[0].value=name;d.children[1].value=odds??'';d.children[1].oninput=bjCalc;d.children[2].onclick=()=>{d.remove();bjCalc();};$('bjLegs').append(d);}
 function bjLegValues(){return [...$('bjLegs').children].map(d=>({name:d.children[0].value.trim(),odds:bjNumber(d.children[1].value),raw:d.children[1].value.trim()})).filter(x=>x.name||x.raw);}
 function bjCalc(){const p=bjProduct(bjLegValues()),o=bjNumber($('bjOdds').value)??p,s=bjNumber($('bjStake').value);$('bjCalc').innerHTML=pair('Iloczyn kursów zdarzeń',p!==null&&Number.isFinite(p)?p.toLocaleString('pl-PL',{maximumFractionDigits:4}):'—')+pair('Teoretyczna wypłata brutto',o!==null&&s!==null&&Number.isFinite(o*s)?bjMoney(s*o):'—')+'<small>AKO = iloczyn, nie suma kursów. Rzeczywista wypłata może być inna (podatek, bonus, zwroty, cash out). '+(p!==null&&o!==null&&Math.abs(o-p)>Math.max(.02,.005*p)?'Uwaga: kurs wpisany różni się od iloczynu. Zachowamy kurs z kuponu.':'')+'</small>';}
 function bjStatusChange(){const k=$('bjStatus').value,p=k==='pending';$('bjPayout').disabled=p;$('bjSettled').disabled=p;if(!p&&!$('bjSettled').value)$('bjSettled').value=archiveToday();if(k==='lost')$('bjPayout').value='0';}
@@ -209,7 +340,7 @@ function bjFillText(prefix=''){
  if(r.book)$('bjBook').value=r.book;
  if(r.ref)$('bjRef').value=r.ref;
  if(r.date)$('bjDate').value=r.date;
- if(r.status!=='pending'){$('bjStatus').value=r.status;bjStatusChange();}
+ if(r.status!=='pending'||(r.statusKnown&&!bjEdit)){$('bjStatus').value=r.status;bjStatusChange();if(r.status==='pending'){$('bjSettled').value='';$('bjPayout').value='';}}
  if(r.payout!==null)$('bjPayout').value=r.payout;
  if(r.legs.length){
   $('bjLegs').replaceChildren();for(const l of r.legs)bjAddLeg(l.name,l.odds);$('bjKind').value=r.legs.length===1?'single':'multi';
