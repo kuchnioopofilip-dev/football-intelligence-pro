@@ -1,4 +1,4 @@
-<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Football Intelligence PRO — Centrum analizy</title><style>
+<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Football Intelligence PRO — Centrum analizy</title><style>
 :root {
   color-scheme: dark;
   --bg:#0a1018; --panel:#121b26; --panel-raised:#18232f; --line:#263543;
@@ -207,7 +207,318 @@ footer{color:#8fa4b1;font-size:11px;padding:19px 0 5px;margin-top:28px;border-to
   table{font-size:12px}td,th{padding:9px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-</style></head><body data-view="analysis"><aside id="appSidebar" class="sidebar"><header class="brand"><div class="brand-mark" aria-hidden="true">FI</div><div class="brand-text"><strong>Football Intelligence</strong><span>SPORT ANALYTICS <b>PRO</b></span></div></header><nav id="nav" aria-label="Nawigacja główna"><button data-tab="analysis" class="active">Analiza meczu</button><button data-tab="data">Dane i forma</button><button data-tab="markets">Prawdopodobieństwa</button><button data-tab="simulation">Monte Carlo</button><button data-tab="settings">Ustawienia / eksport</button></nav><div class="sidebar-foot"><span class="source-dot"></span><span><strong>ESPN</strong> · źródło danych</span></div></aside><button id="navBackdrop" class="mobile-backdrop" tabindex="-1" aria-label="Zamknij menu"></button><main class="app-main"><div class="workspace"><div class="topbar"><div class="topbar-left"><button id="menuToggle" class="menu-toggle" aria-label="Menu główne" aria-controls="appSidebar" aria-expanded="false"><i aria-hidden="true"></i></button><div class="crumb"><span>Football Intelligence PRO</span><span class="slash">/</span><span id="currentView">Analiza meczu</span></div></div><div class="topbar-right"><span id="shellDate" class="top-date"></span><span class="source-pill"><span class="source-dot"></span> ESPN</span></div></div><div class="hero"><div class="hero-inner"><div class="hero-kicker">Football Intelligence PRO</div><h1>Centrum analizy meczu</h1><p>Analizuj spotkania, porównuj statystyki i sprawdzaj prawdopodobieństwa na podstawie danych historycznych.</p><div class="hero-actions"><button id="heroScanner">Skaner dnia →</button><button id="heroNBA">Koszykówka / NBA →</button></div></div></div><div id="status" class="notice" role="status"></div><section id="analysis" class="active"><div class="grid"><div class="card"><h3>Gospodarze</h3><input id="home" value="Drużyna A" aria-label="Nazwa gospodarzy"><label>Zakres ostatnich meczów</label><select id="nh"></select><label>Miejsce rozgrywania</label><select id="vh"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option></select></div><div class="card"><h3>Goście</h3><input id="away" value="Drużyna B" aria-label="Nazwa gości"><label>Zakres ostatnich meczów</label><select id="na"></select><label>Miejsce rozgrywania</label><select id="va"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option></select></div></div><button class="primary" id="calculate">Przelicz analizę</button><p class="error" id="err"></p><div id="summary"></div><div class="grid"><div class="card"><h3>Macierz dokładnych wyników</h3><div id="heat" class="tablewrap"></div><small>Wiersze: gospodarze. Kolumny: goście. Widok 0–6, obliczenia obejmują pełny ogon rozkładu z tolerancją numeryczną.</small></div><div class="card"><h3>Najbardziej prawdopodobne wyniki</h3><div id="scores"></div></div></div></section><section id="data"><div class="card"><h2>Historia spotkań</h2><p class="muted">Każdy wiersz to jeden mecz. Kolejność od najnowszego. Separator średnik. H = u siebie, A = wyjazd. Pola bez danych pozostaw puste. Bramki są obowiązkowe. Dane nie są pobierane z internetu.</p><div class="notice">Format: miejsce; gole zdobyte; gole stracone; xG; xGA; rożne zdobyte; rożne dopuszczone; kartki; kartki rywali; strzały; strzały rywali</div><div class="grid"><div><label>Historia gospodarzy</label><textarea id="histH" spellcheck="false"></textarea></div><div><label>Historia gości</label><textarea id="histA" spellcheck="false"></textarea></div></div><div class="actions"><button id="demo">Załaduj fikcyjne dane demo</button><button id="clear">Wyczyść i wpisz własne dane</button><button class="primary" id="apply">Zastosuj dane</button></div><p id="dataErr" class="error"></p></div><div class="card"><h3>Statystyki wybranej próby</h3><div id="stats" class="tablewrap"></div><p id="statTipInfo" class="muted" role="status" style="font-size:13px;margin:10px 0 4px;white-space:normal">H = Home (gospodarze), A = Away (goście). Najedź na nagłówek lub dotknij go, aby zobaczyć wyjaśnienie.</p><small>Odchylenie standardowe z próby (n−1); brakujące dane nie są zerami. H i A oznaczają drużyny w wybranym meczu, a nie filtr miejsca ich wcześniejszych występów.</small></div></section><section id="markets"><div class="card"><h2>Rynki bramkowe</h2><div id="marketTable" class="tablewrap"></div></div><div class="card"><h2>Własna linia statystyczna</h2><div class="grid"><div><label>Statystyka</label><select id="kind"><option value="g">Bramki</option><option value="c">Rzuty rożne</option><option value="y">Żółte kartki</option><option value="s">Strzały</option></select></div><div><label>Zakres</label><select id="scope"><option value="total">Łącznie</option><option value="home">Gospodarze</option><option value="away">Goście</option></select></div><div><label>Linia (np. 9,5)</label><input id="threshold" type="number" step="0.5" min="0" max="200" value="2.5"></div></div><div id="custom"></div><small>Dla statystyk innych niż gole: rozkład Poissona lub ujemny dwumianowy dobrany metodą momentów. Suma zakłada niezależność drużyn; to uproszczenie modelu, nie estymacja korelacji.</small></div></section><section id="simulation"><div class="card"><h2>Symulacja Monte Carlo</h2><label>Liczba losowań</label><select id="ns"><option>10000</option><option>50000</option><option selected>100000</option><option>1000000</option></select><div class="actions"><button class="primary" id="run">Uruchom symulację</button></div><div id="mc"></div><small>Losowanie z macierzy modelu Poissona. Przedział 95% dotyczy błędu losowania Monte Carlo, nie jakości modelu.</small></div></section><section id="settings"><div class="card"><h2>Parametry modelu</h2><div class="grid"><div><label>Średnia ligowa bramek gospodarzy</label><input type="number" min="0.1" max="8" step="0.05" id="baseH" value="1.5"></div><div><label>Średnia ligowa bramek gości</label><input type="number" min="0.1" max="8" step="0.05" id="baseA" value="1.2"></div><div><label>Udział xG (0–1)</label><input type="number" min="0" max="1" step="0.05" id="xw" value="0.5"></div><div><label>Okres półtrwania w meczach (0 = brak ważenia)</label><input type="number" min="0" max="100" id="half" value="8"></div><div><label>Regresja do średniej (mecze pseudoobserwacji)</label><input type="number" min="0" max="50" step="1" id="shrink" value="3"></div></div><div class="actions"><button class="primary" id="update">Zastosuj parametry</button><button id="export">Eksport danych i prognozy JSON</button></div><small>Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.</small></div></section><footer>Football Intelligence PRO · niezależny model statystyczny, nie gwarancja wyniku.</footer></div></main><script>
+/* FIPRO workspace · adaptive application shell */
+:root{
+ --bg:#080d14;--panel:#111a25;--panel-raised:#172332;--line:#253548;
+ --text:#f2f6fc;--muted:#a2b3c5;--green:#87f1b4;--blue:#8ebcff;
+ --green-dim:#173a31;--danger:#ff9da7;--sidebar-width:250px;--radius:17px;
+ --shadow:0 12px 28px #00000012;--focus:#9bf3bb;font-size:15px;
+}
+body{background:radial-gradient(ellipse at 82% 0%,#182a3a 0%,transparent 42%),var(--bg);color:var(--text);line-height:1.55}
+body,html{width:100%;max-width:100%;overflow-x:clip}
+input,select,textarea{background:#0b141f;border-color:#35475a;border-radius:11px;color:var(--text);max-width:100%}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;max-width:100%;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left;min-width:0}
+input[type=search]{appearance:none}
+label{color:#c1cedc;font-size:12px;line-height:1.35;margin-top:8px}
+button{border-color:#34485c;background:#182635;border-radius:11px;min-height:44px;font-weight:650}
+button.primary{color:#09241a;background:#87f1b4;border-color:#87f1b4;box-shadow:none}
+button.primary:not(:disabled):hover{background:#adffd0;color:#09241a}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.card{background:var(--panel);border-color:var(--line);border-radius:var(--radius);box-shadow:none;padding:22px;margin-bottom:16px}
+.card>.card,.card .grid>.card{background:#0e1823;border-color:#26394b}
+.card:has(>.metric){background:linear-gradient(150deg,#1b2b35,#121d2a 78%);border-color:#314652}
+.card:has(>.metric)::after{display:none}
+.card>.metric{color:#eef8fc;font-size:clamp(23px,2.4vw,32px);font-weight:770}
+.card>small:first-child{color:#aabed0}
+.metric .positive{color:var(--green)}.metric .negative{color:var(--danger)}
+.notice{background:#2b2920;border-color:#665839;color:#ffe1a3}
+#status{background:#10232d;border-color:#2d4854;border-left-color:#87f1b4;color:#c5d6e2}
+.tablewrap{border-color:#2a3a4c;background:#0d1620}
+th{background:#1b2a39;color:#b8c8d7}td,th{border-color:#273747}
+tbody tr:nth-child(even) td{background:#15223165}
+tbody tr:hover td{background:#203142}
+.pair{border-color:#2a3a4a;gap:14px}.pair b{color:#eaf4fc}
+details{border-color:#2b3c4e;background:#0e1925}
+details summary{color:#c3d6e7}
+.progress,.bar{background:#253749}
+.sidebar{background:linear-gradient(180deg,#0b131e,#0b111b);border-right:1px solid #253548;padding:24px 14px 14px;z-index:60}
+.brand{padding:0 8px 22px;gap:12px}
+.brand-mark{height:44px;width:44px;flex-basis:44px;border-radius:13px;border-color:#83f1b67c;background:linear-gradient(145deg,#21463a,#112b2a);color:#abfbd0;letter-spacing:-.08em}
+.brand-text strong{font-size:15px;line-height:1.17}
+.brand-text span{font-size:10px;color:#8da7ba}
+.nav-search-wrap{padding:0 6px 12px}
+#fiNavSearch{height:40px;min-height:40px;font-size:12px;padding:8px 12px;background:#111d2a;border-color:#2a3c4d}
+#nav{gap:3px;padding-right:2px}
+.nav-label{color:#859aaf;letter-spacing:.085em;margin:15px 10px 5px}
+#nav button{min-height:42px;font-size:13px;border-radius:9px;padding:9px 10px;color:#b8c7d7;gap:10px}
+#nav button::before{font-size:19px;color:#849bb2}
+#nav button.active{background:#18352e;border-color:#38624d;color:#b2ffcf}
+#nav button.active::after{background:#8ff6b8;left:2px}
+.sidebar-foot{color:#8da4ba;border-color:#283846;padding:12px 6px 0;margin-top:12px}
+.sidebar-foot .source-dot{background:#7195b4;box-shadow:none}
+.app-main{margin-left:var(--sidebar-width)}
+.workspace{max-width:1550px;padding:0 34px 32px}
+.topbar{min-height:76px;margin-bottom:22px;border-color:#283746}
+.topbar-left{gap:14px}
+.crumb{display:flex;align-items:center;font-size:12px;color:#93a9be}
+.crumb span:last-child{font-size:15px;font-weight:800;letter-spacing:-.025em;color:#eef6ff}
+.source-pill{border-color:#2c4251;background:#132330;color:#b9d1e4;padding:6px 10px}
+.source-pill .source-dot{background:#9dbbd1;box-shadow:none}
+.top-date{color:#a6bad0}
+.hero{margin:0;min-height:240px;border-radius:20px;border-color:#355247;background:#122831;box-shadow:none;isolation:isolate}
+body:not([data-view="dashboard"]) .hero{display:none}
+body[data-view="dashboard"] .hero{display:flex}
+.hero::before{background-position:center 55%;opacity:.94}
+.hero::after{background:linear-gradient(90deg,#0b1b25 2%,#0b1b25ed 28%,#0b1b25b0 60%,#0b1b2550)}
+.hero-inner{padding:32px;max-width:600px}
+.hero-kicker{font-size:11px;font-weight:700;letter-spacing:.07em;color:#b4d9d4}
+.hero-kicker::before{display:none}
+.hero h1{font-size:clamp(33px,4vw,52px);max-width:none;line-height:1.06;font-weight:800;letter-spacing:-.06em;margin-bottom:10px}
+.hero p{font-size:15px;max-width:420px;color:#c1d5df;line-height:1.55}
+.hero-actions{gap:11px;margin-top:24px}
+.hero-actions button{min-height:44px;font-size:13px;padding:10px 16px}
+.hero-actions button.primary{background:#87f1b4;color:#09241a;border-color:#87f1b4}
+.hero-actions button:not(.primary){background:#142b36;border-color:#5c7582;color:#dcebf6}
+.dash-hero-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(260px,1fr);gap:18px;margin-bottom:18px}
+.dash-hero-grid>.card{margin:0}
+.dash-ledger{display:flex;flex-direction:column;justify-content:space-between;min-width:0;background:linear-gradient(145deg,#182a37,#111a25 75%);border-color:#354b5b}
+.dash-ledger h2{font-size:17px;margin:0 0 8px}
+.dash-balance-label{font-size:12px;color:#adc2d4;margin:0 0 4px}
+.dash-balance{font-size:clamp(26px,3vw,42px);font-weight:800;line-height:1.12;letter-spacing:-.04em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin:8px 0 17px}
+.dash-mini-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.dash-mini-grid>div{border:1px solid #2c4151;border-radius:12px;padding:11px;background:#101c29;min-width:0}
+.dash-mini-grid small{display:block;color:#a8bcd0;font-size:11px;margin-bottom:5px}
+.dash-mini-grid strong{font-size:16px;font-weight:760;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dash-ledger .dash-link{width:100%;margin-top:auto}
+.dash-tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}
+.dash-tool{display:flex;align-items:center;gap:12px;text-align:left;background:#121d2a;border:1px solid #2a3a4d;padding:16px;min-height:80px;min-width:0;border-radius:15px}
+.dash-tool .tool-icon{width:40px;height:40px;flex:0 0 40px;border-radius:12px;background:#1f3543;color:#98d5ea;display:grid;place-items:center;font-size:23px}
+.dash-tool:nth-child(2) .tool-icon{background:#233043;color:#b9c9ff}
+.dash-tool:nth-child(3) .tool-icon{background:#23372c;color:#a4f6c4}
+.dash-tool:nth-child(4) .tool-icon{background:#322c42;color:#d0bfff}
+.dash-tool .tool-text{min-width:0;flex:1}
+.dash-tool strong{display:block;font-size:14px;line-height:1.25;color:#eff6fc}
+.dash-tool small{font-size:11px;line-height:1.35;color:#a7bacd;display:block;margin-top:4px}
+.dash-tool .tool-arrow{color:#9eafbf;font-size:17px}
+.dash-main-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:18px;align-items:start}
+.dash-main-grid>.card{margin:0}
+.dash-side>.card{margin:0 0 16px}
+.dash-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.dash-card-head h2{margin:0;font-size:20px}
+.dash-card-head small{color:#9fb5cb}
+.dash-schedule-controls{display:grid;grid-template-columns:minmax(135px,.9fr) minmax(145px,1.1fr) auto;gap:10px;align-items:end;margin-bottom:16px}
+.dash-schedule-controls label{font-size:11px;margin:0 0 6px}
+.dash-schedule-controls button{min-height:44px;white-space:nowrap;align-self:end}
+.dash-fixture-list{display:flex;flex-direction:column;gap:8px}
+.dash-fixture{min-width:0;display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:13px;align-items:center;padding:11px 12px;background:#0d1722;border:1px solid #283b4d;border-radius:12px}
+.dash-fixture .fi-score{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;text-align:center;border-radius:9px;padding:9px 3px;background:#172636;min-width:0}
+.fi-score strong{font-size:16px;font-weight:800;letter-spacing:-.02em;color:#e5f3fc;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fi-score small{font-size:9px;color:#9eb4c9;font-weight:600;line-height:1.2}
+.fi-fixture-meta{min-width:0}
+.fi-fixture-meta small{display:block;max-width:100%;color:#96acc3;font-size:11px;overflow-wrap:anywhere}
+.fi-fixture-meta strong{display:block;font-size:14px;line-height:1.4;overflow-wrap:anywhere;color:#f0f7fe}
+.dash-fixture button{font-size:12px;min-height:36px;padding:8px 12px;white-space:nowrap}
+.dash-empty{padding:22px 10px;color:#adbed0;text-align:center;border:1px dashed #34475b;border-radius:12px;line-height:1.5}
+.dash-load{min-height:105px;display:grid;place-items:center;color:#b6cadd;font-size:13px;text-align:center;border:1px solid #2b3f53;border-radius:12px;background:#101b28;padding:20px}
+.dash-load::before{content:"";height:24px;width:24px;border:2px solid #3c5264;border-top-color:#87f1b4;border-radius:50%;animation:fi-spin .9s linear infinite;margin:0 auto 8px}
+@keyframes fi-spin{to{transform:rotate(360deg)}}
+.dash-schedule-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:11px}
+.dash-schedule-footer small{color:#a6bbce}
+.dash-schedule-footer button{font-size:12px;min-height:34px;padding:7px 12px}
+.dash-side h2{font-size:17px;margin-bottom:12px}
+.dash-scan-count{font-size:32px;font-weight:800;color:#edf6fd;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.dash-scan-meta{margin:0 0 12px;color:#a5b8ca;font-size:13px}
+.dash-side button{width:100%}
+.dash-recent-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.dash-recent-grid small{display:block;color:#98b0c5;font-size:11px}
+.dash-recent-grid strong{font-size:20px;color:#ecf5fc;font-variant-numeric:tabular-nums}
+.dash-recent-grid>div{border:1px solid #2d4154;border-radius:10px;padding:10px;background:#101c29}
+.fi-toast{position:fixed;bottom:24px;right:24px;max-width:min(360px,calc(100vw - 32px));z-index:90;background:#1c2b38;border:1px solid #466477;box-shadow:0 16px 40px #0005;border-radius:12px;padding:13px 15px;color:#f0f7fc;font-size:13px}
+.mobile-dock{display:none}
+.scan-filter-card{position:relative;padding:16px;margin:0 0 16px}
+.scan-filter-controls{display:grid;grid-template-columns:minmax(180px,1.5fr) minmax(160px,.8fr) auto;gap:12px;align-items:end}
+.scan-filter-controls label{margin:0 0 6px}
+.scan-filter-controls button{min-height:44px;white-space:nowrap}
+.scan-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.scan-summary-tile{background:#101d2a;border:1px solid #2d4254;border-radius:12px;padding:13px;min-width:0}
+.scan-summary-tile small{display:block;font-size:11px;color:#a5b9cb}
+.scan-summary-tile strong{display:block;font-size:25px;line-height:1.15;font-weight:800;color:#f0f7fc;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-top:5px}
+#scanResults .scan-match-group{border:1px solid #2b4052;border-radius:14px;padding:14px;margin:14px 0;background:#0d1824}
+#scanResults .scan-match-head{margin-bottom:13px;gap:8px}
+#scanResults .scan-match-head h4{font-size:17px;line-height:1.35;color:#f1f8fe}
+.scan-match-tools{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.scan-match-tools button{min-height:34px;padding:6px 10px;font-size:12px}
+#scanResults .scan-match-head .scan-match-count{color:#a8d7ee;font-weight:650}
+.scan-prob-wrap{min-width:84px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.scan-prob-track{width:76px;height:4px;background:#304254;border-radius:99px;overflow:hidden}
+.scan-prob-fill{height:100%;background:#83dfbd;border-radius:99px;display:block}
+#scanResults .scan-match-table td:first-child{max-width:450px;white-space:normal}
+#scanResults .scan-match-table td:last-child{white-space:normal;min-width:100px}
+#scanResults .scan-match-table .scan-event{font-size:13px;font-weight:650;color:#ecf4fc}
+#scanResults .scan-match-table .scan-player-name{color:#a8bad0}
+.scan-pager{justify-content:space-between}
+.scan-pager button{flex:0 1 auto;padding:10px 20px}
+.scan-pager span{font-size:12px;color:#a8bdd1;font-weight:650}
+.bj-trend-panel{margin:14px 0 17px;padding:14px;border:1px solid #2a3d50;background:#0e1925;border-radius:12px}
+.bj-trend-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.bj-trend-title h3{margin:0;font-size:14px}
+.bj-trend-title small{font-variant-numeric:tabular-nums}
+.bj-trend-chart{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(3px,1fr);align-items:stretch;gap:3px;height:98px;padding:0 2px}
+.bj-trend-chart::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:#425469}
+.bj-trend-day{position:relative;display:block;min-width:0;height:100%}
+.bj-trend-bar{position:absolute;left:0;right:0;max-width:16px;margin:0 auto;border-radius:3px 3px 0 0;background:#79dfb3}
+.bj-trend-bar.loss{background:#e78392;border-radius:0 0 3px 3px}
+.bj-trend-axis{display:flex;justify-content:space-between;margin-top:7px;color:#a0b7cb;font-size:11px}
+.bj-ticket{background:#0e1925;border-color:#2a3d50!important}
+.bj-ticket h4{font-size:16px}
+.bj-leg textarea{font-family:inherit!important;font-size:14px!important;min-height:86px!important;background:#0c1622}
+.bj-history-filter{margin-bottom:12px}
+.bj-history-summary{background:#0e1925;border:1px solid #2b3d50;padding:12px;border-radius:11px;color:#b4c7d8;font-size:13px;margin:12px 0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#bjCapitalOverview .grid,#bjTotals .grid{gap:10px}
+#bjCapitalOverview .metric,#bjTotals .metric{font-size:clamp(21px,2vw,29px)}
+#bjOCRQueue .bj-ocr-file{background:#0f1b29;border:1px solid #2a3c4c;border-radius:10px;padding:10px;margin-bottom:6px}
+@media(min-width:1450px){:root{--sidebar-width:266px}.workspace{padding-left:42px;padding-right:42px}}
+@media(max-width:1150px){.dash-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dash-tool{min-height:67px}}
+@media(max-width:1050px){:root{--sidebar-width:220px}.workspace{padding-left:22px;padding-right:22px}.dash-main-grid{grid-template-columns:1fr}.dash-side{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.dash-side>.card{margin:0}.dash-hero-grid{grid-template-columns:minmax(0,1.4fr) minmax(230px,1fr)}.hero-inner{padding:25px}}
+@media(max-width:800px){
+ :root{--sidebar-width:min(310px,88vw)}
+ .sidebar{z-index:60;padding-top:max(18px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+ .mobile-backdrop{z-index:50}
+ .app-main{margin-left:0}
+ .workspace{padding:0 16px calc(88px + env(safe-area-inset-bottom));max-width:100%;width:100%;min-width:0}
+ .topbar{position:sticky;top:0;z-index:32;background:#0b121bf2;backdrop-filter:blur(15px);-webkit-backdrop-filter:blur(15px);margin:0 -16px 16px;padding:0 16px;border-color:#283a4b;min-height:62px}
+ .menu-toggle{width:40px;min-height:40px;flex:0 0 40px;background:#152334;border-color:#33465b}
+ .crumb>span:first-child,.crumb .slash{display:none}
+ .crumb span:last-child{font-size:17px}
+ .top-date{display:none}
+ .source-pill{font-size:11px}
+ .mobile-dock{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:45;padding:7px 7px calc(7px + env(safe-area-inset-bottom));background:#0e1925f5;border-top:1px solid #354858;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+ .mobile-dock button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px solid transparent;background:transparent;color:#aac0d2;border-radius:10px;padding:6px 2px;min-height:52px;font-size:10px;font-weight:700;white-space:nowrap;min-width:0}
+ .mobile-dock button .dock-icon{font-size:21px;line-height:1.05;font-weight:500;display:block;color:#a5bbd0}
+ .mobile-dock button.active{border-color:#3a5b50;background:#19352e;color:#b5ffd0}
+ .mobile-dock button.active .dock-icon{color:#9cf4bd}
+ .fi-toast{bottom:calc(80px + env(safe-area-inset-bottom));left:16px;right:16px;max-width:none}
+ .hero{min-height:205px;border-radius:16px}
+ .hero h1{font-size:36px;max-width:none}
+ .hero-inner{padding:24px}
+ .dash-hero-grid{grid-template-columns:1fr;gap:12px;margin-bottom:12px}
+ .dash-ledger{padding:16px}
+ .dash-balance{font-size:33px;margin-bottom:13px}
+ .dash-mini-grid{margin-bottom:11px}
+ .dash-tool-grid{gap:10px;margin-bottom:12px}
+ .dash-main-grid{gap:12px}
+ .dash-side{gap:12px}
+ .card{padding:16px;border-radius:14px;margin-bottom:12px}
+ .dash-schedule-controls{gap:8px}
+ .scan-filter-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .scan-filter-controls>div:first-child{grid-column:1/-1}
+ .scan-filter-controls button{font-size:13px}
+ #scanResults .scan-match-table{display:block;width:100%;white-space:normal}
+ #scanResults .scan-match-table tbody{display:block}
+ #scanResults .scan-match-table tr:first-child:has(th){display:none}
+ #scanResults .scan-match-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,.4fr);gap:5px 9px;padding:10px;border-bottom:1px solid #304253;background:#101c29;align-items:start}
+ #scanResults .scan-match-table tr:last-child{border-bottom:0}
+ #scanResults .scan-match-table td{border:0!important;background:transparent!important;padding:0!important;text-align:left!important;min-width:0!important;max-width:none!important;overflow-wrap:anywhere;font-size:12px;white-space:normal}
+ #scanResults .scan-match-table td:first-child{grid-column:1;grid-row:1}
+ #scanResults .scan-match-table td:nth-child(2){grid-column:2;grid-row:1;align-self:center;text-align:right!important;font-size:16px}
+ #scanResults .scan-match-table td:nth-child(3),#scanResults .scan-match-table td:nth-child(4){font-size:11px;color:#b5c5d4}
+ #scanResults .scan-match-table td:nth-child(4){text-align:right!important}
+ #scanResults .scan-match-table td:nth-child(5){grid-column:1/-1;color:#9eb5c9;font-size:11px}
+ #scanResults .scan-match-table td[data-label]::before{content:attr(data-label) ": ";color:#8fa9c1;font-weight:500}
+ #scanResults .scan-match-table td:nth-child(2)::before{display:none}
+ #scanResults .scan-match-table td:nth-child(5)::before{display:inline}
+ #scanResults .scan-match-table .scan-event{font-size:14px}
+ #scanResults .scan-match-group{padding:11px}
+ #scanResults .scan-match-head h4{font-size:16px}
+ #scanResults .scan-match-head .scan-match-tools{width:100%;justify-content:space-between}
+ #scanResults .tablewrap{overflow:visible}
+ .scan-prob-wrap{min-width:0}
+ .scan-prob-track{width:58px}
+}
+@media(max-width:480px){
+ .workspace{padding-left:11px;padding-right:11px}
+ .topbar{margin-left:-11px;margin-right:-11px;padding-left:11px;padding-right:11px}
+ .card{padding:14px;border-radius:13px}
+ .hero-inner{padding:20px}
+ .hero{min-height:194px}
+ .hero h1{font-size:34px}
+ .hero p{font-size:13px;max-width:255px}
+ .hero-actions{margin-top:16px;gap:8px}
+ .hero-actions button{font-size:12px;min-height:40px;padding:8px 11px}
+ .dash-card-head h2{font-size:18px}
+ .dash-tool{padding:11px;gap:9px;min-height:66px}
+ .dash-tool .tool-icon{width:33px;height:33px;flex-basis:33px;font-size:20px;border-radius:9px}
+ .dash-tool strong{font-size:12px}
+ .dash-tool small{font-size:10px}
+ .dash-tool .tool-arrow{display:none}
+ .dash-side{grid-template-columns:1fr}
+ .dash-schedule-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .dash-schedule-controls button{grid-column:1/-1;font-size:13px;min-height:39px}
+ .dash-fixture{grid-template-columns:54px minmax(0,1fr) auto;padding:9px;gap:9px}
+ .fi-score strong{font-size:14px}
+ .fi-score small{font-size:8px}
+ .fi-fixture-meta strong{font-size:13px}
+ .fi-fixture-meta small{font-size:10px}
+ .dash-fixture button{padding:7px 8px;font-size:11px;min-height:35px}
+ #scanner>.card:first-child>.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ #scanner>.card:first-child>.grid>div:has(#scanLeague),#scanner>.card:first-child>.grid>div:has(#scanMarket),#scanExactScoreBox,#scanRosterBox{grid-column:1/-1}
+ #scanner .grid input,#scanner .grid select{max-width:100%;width:100%!important}
+ #scanner .grid>div{min-width:0}
+ #scanResults .card{padding:12px}
+ .scan-summary-tile{padding:9px 7px}
+ .scan-summary-tile strong{font-size:21px}
+ .scan-summary-tile small{font-size:10px;line-height:1.3}
+ .scan-pager button{padding:9px 14px;min-height:42px}
+ .bj-trend-panel{padding:12px}
+ .bj-trend-chart{gap:2px;height:84px}
+ .bj-leg{grid-template-columns:minmax(0,1fr) 68px 36px!important;gap:5px}
+ .bj-leg textarea{font-size:16px!important;min-height:100px!important}
+ .bj-leg input{padding:8px;font-size:16px}
+ .bj-leg button{min-height:40px}
+}
+@media(max-width:340px){.dash-tool-grid{grid-template-columns:1fr 1fr}.dash-tool .tool-icon{display:none}.dash-fixture{grid-template-columns:48px minmax(0,1fr)}.dash-fixture button{grid-column:2}.scan-summary-grid{gap:5px}.mobile-dock button{font-size:9px}}
+@media(prefers-reduced-motion:reduce){.dash-load::before{animation:none}}
+
+</style></head><body data-view="analysis"><aside id="appSidebar" class="sidebar"><header class="brand"><div class="brand-mark" aria-hidden="true">FI</div><div class="brand-text"><strong>Football Intelligence</strong><span>SPORT ANALYTICS <b>PRO</b></span></div></header><div class="nav-search-wrap"><input id="fiNavSearch" type="search" aria-label="Szukaj modułu" placeholder="Szukaj modułu…"></div><nav id="nav" aria-label="Nawigacja główna"><button data-tab="dashboard">Przegląd</button><button data-tab="analysis" class="active">Analiza meczu</button><button data-tab="data">Dane i forma</button><button data-tab="markets">Prawdopodobieństwa</button><button data-tab="simulation">Monte Carlo</button><button data-tab="settings">Ustawienia / eksport</button></nav><div class="sidebar-foot"><span class="source-dot"></span><span><strong>ESPN</strong> · źródło danych</span></div></aside><button id="navBackdrop" class="mobile-backdrop" tabindex="-1" aria-label="Zamknij menu"></button><main class="app-main"><div class="workspace"><div class="topbar"><div class="topbar-left"><button id="menuToggle" class="menu-toggle" aria-label="Menu główne" aria-controls="appSidebar" aria-expanded="false"><i aria-hidden="true"></i></button><div class="crumb"><span>Football Intelligence PRO</span><span class="slash">/</span><span id="currentView">Analiza meczu</span></div></div><div class="topbar-right"><span id="shellDate" class="top-date"></span><span class="source-pill"><span class="source-dot"></span> ESPN</span></div></div><div id="status" class="notice" role="status"></div><section id="dashboard" aria-label="Przegląd dnia">
+  <div class="dash-hero-grid">
+    <div class="hero">
+      <div class="hero-inner">
+        <div class="hero-kicker" id="fiDashToday"></div>
+        <h1>Przegląd dnia</h1>
+        <p>Terminarz spotkań, analiza statystyczna i Twój dziennik w jednym miejscu.</p>
+        <div class="hero-actions"><button type="button" class="primary" data-fi-go="scanner">Otwórz skaner</button><button type="button" data-fi-go="analysis">Analiza meczu</button></div>
+      </div>
+    </div>
+    <div class="card dash-ledger">
+      <div><h2>Bet Journal</h2><p class="dash-balance-label">Saldo dostępne z dziennika</p><div id="fiDashBalance" class="dash-balance">—</div><div class="dash-mini-grid" id="fiDashJournal"></div></div>
+      <button type="button" class="dash-link" data-fi-go="journal">Otwórz dziennik</button>
+    </div>
+  </div>
+  <div class="dash-tool-grid">
+    <button class="dash-tool" type="button" data-fi-go="nba"><span class="tool-icon" aria-hidden="true">◉</span><span class="tool-text"><strong>Koszykówka / NBA</strong><small>Spotkania, statystyki</small></span><span class="tool-arrow" aria-hidden="true">›</span></button>
+    <button class="dash-tool" type="button" data-fi-go="players"><span class="tool-icon" aria-hidden="true">♙</span><span class="tool-text"><strong>Zawodnicy</strong><small>Historia i prognozy</small></span><span class="tool-arrow" aria-hidden="true">›</span></button>
+    <button class="dash-tool" type="button" data-fi-go="backtest"><span class="tool-icon" aria-hidden="true">▥</span><span class="tool-text"><strong>Skuteczność</strong><small>Wyniki historyczne</small></span><span class="tool-arrow" aria-hidden="true">›</span></button>
+    <button class="dash-tool" type="button" data-fi-go="archive"><span class="tool-icon" aria-hidden="true">▣</span><span class="tool-text"><strong>Archiwum</strong><small>Zapisane analizy</small></span><span class="tool-arrow" aria-hidden="true">›</span></button>
+  </div>
+  <div class="dash-main-grid">
+    <div class="card dash-schedule">
+      <div class="dash-card-head"><h2>Terminarz spotkań</h2><small>ESPN</small></div>
+      <div class="dash-schedule-controls">
+        <div><label for="fiDashDate">Data</label><input id="fiDashDate" type="date"></div>
+        <div><label for="fiDashLeague">Liga</label><select id="fiDashLeague"><option value="top">Top 5 lig</option></select></div>
+        <button id="fiDashRefresh" type="button">Odśwież</button>
+      </div>
+      <div id="fiDashSchedule" class="dash-fixture-list" aria-live="polite"></div>
+      <div class="dash-schedule-footer"><small id="fiDashScheduleInfo" role="status"></small><button type="button" id="fiDashMore" hidden>Pokaż wszystkie</button></div>
+    </div>
+    <div class="dash-side">
+      <div class="card"><h2>Ostatni skan</h2><div id="fiDashScan"></div><button type="button" data-fi-go="scanner">Przejdź do skanera</button></div>
+      <div class="card"><h2>Ostatnia analiza</h2><div id="fiDashAnalysis"></div><button type="button" data-fi-go="analysis">Przejdź do analizy</button></div>
+    </div>
+  </div>
+</section>
+<section id="analysis" class="active"><div class="grid"><div class="card"><h3>Gospodarze</h3><input id="home" value="Drużyna A" aria-label="Nazwa gospodarzy"><label>Zakres ostatnich meczów</label><select id="nh"></select><label>Miejsce rozgrywania</label><select id="vh"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option></select></div><div class="card"><h3>Goście</h3><input id="away" value="Drużyna B" aria-label="Nazwa gości"><label>Zakres ostatnich meczów</label><select id="na"></select><label>Miejsce rozgrywania</label><select id="va"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option></select></div></div><button class="primary" id="calculate">Przelicz analizę</button><p class="error" id="err"></p><div id="summary"></div><div class="grid"><div class="card"><h3>Macierz dokładnych wyników</h3><div id="heat" class="tablewrap"></div><small>Wiersze: gospodarze. Kolumny: goście. Widok 0–6, obliczenia obejmują pełny ogon rozkładu z tolerancją numeryczną.</small></div><div class="card"><h3>Najbardziej prawdopodobne wyniki</h3><div id="scores"></div></div></div></section><section id="data"><div class="card"><h2>Historia spotkań</h2><p class="muted">Każdy wiersz to jeden mecz. Kolejność od najnowszego. Separator średnik. H = u siebie, A = wyjazd. Pola bez danych pozostaw puste. Bramki są obowiązkowe. Dane nie są pobierane z internetu.</p><div class="notice">Format: miejsce; gole zdobyte; gole stracone; xG; xGA; rożne zdobyte; rożne dopuszczone; kartki; kartki rywali; strzały; strzały rywali</div><div class="grid"><div><label>Historia gospodarzy</label><textarea id="histH" spellcheck="false"></textarea></div><div><label>Historia gości</label><textarea id="histA" spellcheck="false"></textarea></div></div><div class="actions"><button id="demo">Załaduj fikcyjne dane demo</button><button id="clear">Wyczyść i wpisz własne dane</button><button class="primary" id="apply">Zastosuj dane</button></div><p id="dataErr" class="error"></p></div><div class="card"><h3>Statystyki wybranej próby</h3><div id="stats" class="tablewrap"></div><p id="statTipInfo" class="muted" role="status" style="font-size:13px;margin:10px 0 4px;white-space:normal">H = Home (gospodarze), A = Away (goście). Najedź na nagłówek lub dotknij go, aby zobaczyć wyjaśnienie.</p><small>Odchylenie standardowe z próby (n−1); brakujące dane nie są zerami. H i A oznaczają drużyny w wybranym meczu, a nie filtr miejsca ich wcześniejszych występów.</small></div></section><section id="markets"><div class="card"><h2>Rynki bramkowe</h2><div id="marketTable" class="tablewrap"></div></div><div class="card"><h2>Własna linia statystyczna</h2><div class="grid"><div><label>Statystyka</label><select id="kind"><option value="g">Bramki</option><option value="c">Rzuty rożne</option><option value="y">Żółte kartki</option><option value="s">Strzały</option></select></div><div><label>Zakres</label><select id="scope"><option value="total">Łącznie</option><option value="home">Gospodarze</option><option value="away">Goście</option></select></div><div><label>Linia (np. 9,5)</label><input id="threshold" type="number" step="0.5" min="0" max="200" value="2.5"></div></div><div id="custom"></div><small>Dla statystyk innych niż gole: rozkład Poissona lub ujemny dwumianowy dobrany metodą momentów. Suma zakłada niezależność drużyn; to uproszczenie modelu, nie estymacja korelacji.</small></div></section><section id="simulation"><div class="card"><h2>Symulacja Monte Carlo</h2><label>Liczba losowań</label><select id="ns"><option>10000</option><option>50000</option><option selected>100000</option><option>1000000</option></select><div class="actions"><button class="primary" id="run">Uruchom symulację</button></div><div id="mc"></div><small>Losowanie z macierzy modelu Poissona. Przedział 95% dotyczy błędu losowania Monte Carlo, nie jakości modelu.</small></div></section><section id="settings"><div class="card"><h2>Parametry modelu</h2><div class="grid"><div><label>Średnia ligowa bramek gospodarzy</label><input type="number" min="0.1" max="8" step="0.05" id="baseH" value="1.5"></div><div><label>Średnia ligowa bramek gości</label><input type="number" min="0.1" max="8" step="0.05" id="baseA" value="1.2"></div><div><label>Udział xG (0–1)</label><input type="number" min="0" max="1" step="0.05" id="xw" value="0.5"></div><div><label>Okres półtrwania w meczach (0 = brak ważenia)</label><input type="number" min="0" max="100" id="half" value="8"></div><div><label>Regresja do średniej (mecze pseudoobserwacji)</label><input type="number" min="0" max="50" step="1" id="shrink" value="3"></div></div><div class="actions"><button class="primary" id="update">Zastosuj parametry</button><button id="export">Eksport danych i prognozy JSON</button></div><small>Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.</small></div></section><footer>Football Intelligence PRO · niezależny model statystyczny, nie gwarancja wyniku.</footer></div></main><div id="fiMobileDock" class="mobile-dock" role="navigation" aria-label="Szybka nawigacja"><button type="button" data-fi-go="dashboard"><span class="dock-icon" aria-hidden="true">⌂</span>Przegląd</button><button type="button" data-fi-go="scanner"><span class="dock-icon" aria-hidden="true">⌕</span>Skaner</button><button type="button" data-fi-go="analysis"><span class="dock-icon" aria-hidden="true">◉</span>Mecz</button><button type="button" data-fi-go="journal"><span class="dock-icon" aria-hidden="true">▧</span>Dziennik</button><button type="button" id="fiDockMenu" aria-label="Otwórz pełne menu"><span class="dock-icon" aria-hidden="true">≡</span>Menu</button></div><div id="fiToast" class="fi-toast" role="status" hidden></div><script>
 'use strict';const $=id=>document.getElementById(id); const fmt=x=>x==null?'—':Number(x).toFixed(2), pct=x=>x==null?'—':(100*x).toFixed(2)+'%';const demoH=`H;2;1;1.8;1.0;6;4;2;2;14;9
 A;1;1;1.2;1.4;4;7;1;3;10;12
 H;3;0;2.4;0.7;8;2;1;2;17;6
@@ -356,47 +667,151 @@ function custom(){if(!M)return;try{let t=get('threshold',0,200),k=$('kind').valu
 function simulation(){if(!M)return;let n=Number($('ns').value),h=M.hp,a=M.ap;function cdf(p){let t=0;return p.map(x=>t+=x)}let ch=cdf(h),ca=cdf(a);function draw(c){let u=Math.random(),lo=0,hi=c.length-1;while(lo<hi){let mid=(lo+hi)>>1;if(u<c[mid])hi=mid;else lo=mid+1}return lo}let counts=[0,0,0,0,0];for(let i=0;i<n;i++){let x=draw(ch),y=draw(ca);counts[x>y?0:x===y?1:2]++;if(x&&y)counts[3]++;if(x+y>2.5)counts[4]++}let model=[M.home,M.draw,M.away,M.btts,M.prob(c=>c.i+c.j>2.5)];let names=['1','X','2','BTTS','Powyżej 2,5'];$('mc').innerHTML=`<p>${n.toLocaleString('pl-PL')} losowań</p><div class="tablewrap"><table><tr><th>Zdarzenie</th><th>Model</th><th>Symulacja</th><th>95% CI (Wilson)</th></tr>`+counts.map((c,i)=>{let p=c/n,z=1.96,den=1+z*z/n,mid=(p+z*z/(2*n))/den,d=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/den;return `<tr><td>${names[i]}</td><td>${pct(model[i])}</td><td>${pct(p)}</td><td>${pct(Math.max(0,mid-d))} – ${pct(Math.min(1,mid+d))}</td></tr>`}).join('')+'</table></div>'}
 function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('home').value='Drużyna A';$('away').value='Drużyna B';recalc()}$('nav').onclick=e=>{let tab=e.target.dataset.tab;if(!tab)return;document.querySelectorAll('section').forEach(x=>x.classList.toggle('active',x.id===tab));document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab))};for(let id of ['calculate','apply','update'])$(id).onclick=recalc;for(let id of ['nh','na','vh','va','home','away'])$(id).onchange=recalc;for(let id of ['histH','histA'])$(id).oninput=()=>{source='manual';M=null;$('status').textContent='Dane zostały zmienione — kliknij Zastosuj dane.';for(let k of ['summary','heat','scores','stats','marketTable','custom','mc'])$(k).innerHTML=''};$('demo').onclick=demo;$('clear').onclick=()=>{$('histH').value=$('histA').value='';source='manual';$('histH').oninput();recalc()};for(let id of ['kind','scope','threshold'])$(id).oninput=custom;$('run').onclick=simulation;$('export').onclick=()=>{if(!M)return;let data={source,home:$('home').value,away:$('away').value,historyHome:M.h,historyAway:M.a,lambdaHome:M.lh,lambdaAway:M.la,probabilities:{home:M.home,draw:M.draw,away:M.away,btts:M.btts},parameters:Object.fromEntries(['baseH','baseA','xw','half','shrink'].map(id=>[id,Number($(id).value)]))};let url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));let el=document.createElement('a');el.href=url;el.download='football-intelligence-analiza.json';el.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};demo();
 
-/* Presentation-only shell. Existing tab handler, controls, models and APIs stay intact. */
+/* Workspace navigation and source-backed dashboard. No prediction models changed. */
 (function fiWorkspace(){
- const nav=document.getElementById('nav'),buttons=[...nav.querySelectorAll('button[data-tab]')];
- const byTab=new Map(buttons.map(b=>[b.dataset.tab,b]));
- const groups=[
-   ['Piłka nożna',[['analysis','◉'],['scanner','⌕'],['markets','◫'],['halves','◷'],['players','♙'],['data','▤'],['context','↔']]],
+ function boot(){
+  const nav=$('nav'),buttons=[...nav.querySelectorAll('button[data-tab]')],byTab=new Map(buttons.map(b=>[b.dataset.tab,b]));
+  const groups=[
+   ['Główne',[['dashboard','⌂'],['scanner','⌕'],['journal','▧']]],
+   ['Piłka nożna',[['analysis','◉'],['markets','◫'],['halves','◷'],['players','♙'],['data','▤'],['context','↔']]],
    ['Koszykówka',[['nba','◌']]],
-   ['Narzędzia',[['simulation','≈'],['advanced','◇'],['models','▥'],['backtest','▦'],['journal','▧'],['archive','▣'],['settings','⚙']]]
- ];
- const moved=new Set();
- const frag=document.createDocumentFragment();
- for(const [label,items] of groups){
+   ['Modele i weryfikacja',[['models','▥'],['advanced','◇'],['backtest','▦'],['simulation','≈']]],
+   ['Dane',[['archive','▣'],['settings','⚙']]]
+  ];
+  const moved=new Set(),frag=document.createDocumentFragment(),groupElements=[];
+  for(const [label,items] of groups){
    const el=document.createElement('div');el.className='nav-label';el.textContent=label;el.setAttribute('aria-hidden','true');frag.append(el);
-   for(const [key,icon] of items){const b=byTab.get(key);if(!b)continue;b.dataset.icon=icon;moved.add(b);frag.append(b);}
- }
- for(const b of buttons)if(!moved.has(b))frag.append(b);
- nav.append(frag);
- const toggle=document.getElementById('menuToggle'),backdrop=document.getElementById('navBackdrop');
- const close=()=>{document.body.classList.remove('nav-open');toggle.setAttribute('aria-expanded','false');};
- const open=()=>{document.body.classList.add('nav-open');toggle.setAttribute('aria-expanded','true');nav.querySelector('button.active')?.focus();};
- toggle.onclick=()=>document.body.classList.contains('nav-open')?close():open();
- backdrop.onclick=()=>{close();toggle.focus();};
- document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('nav-open')){close();toggle.focus();}});
- const mobile=matchMedia('(max-width:800px)');mobile.addEventListener('change',close);
- function refresh(){
-   const b=nav.querySelector('button.active');
-   if(!b)return;
-   document.body.dataset.view=b.dataset.tab;
-   document.getElementById('currentView').textContent=b.textContent;
+   const grouped=[];
+   for(const [key,icon] of items){const b=byTab.get(key);if(!b)continue;b.dataset.icon=icon;moved.add(b);grouped.push(b);frag.append(b);}
+   groupElements.push({label:el,buttons:grouped});
+  }
+  for(const b of buttons)if(!moved.has(b))frag.append(b);
+  nav.append(frag);
+  const toggle=$('menuToggle'),backdrop=$('navBackdrop'),dock=$('fiMobileDock'),search=$('fiNavSearch'),mobile=matchMedia('(max-width:800px)');
+  const norm=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');
+  let toastTimer=null;
+  window.fiToast=(message)=>{const box=$('fiToast');box.textContent=message;box.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{box.hidden=true;},4500);};
+  function filterNav(){const q=norm(search.value.trim());for(const group of groupElements){for(const b of group.buttons)b.hidden=!!q&&!norm(b.textContent+' '+group.label.textContent).includes(q);group.label.hidden=group.buttons.every(b=>b.hidden);}}
+  search.oninput=filterNav;
+  search.onkeydown=e=>{if(e.key==='Enter'){const visible=buttons.find(b=>!b.hidden);if(visible){e.preventDefault();visible.click();}}};
+  const close=()=>{document.body.classList.remove('nav-open');toggle.setAttribute('aria-expanded','false');};
+  const open=()=>{if(!mobile.matches){search.focus();return;}document.body.classList.add('nav-open');toggle.setAttribute('aria-expanded','true');nav.querySelector('button.active')?.focus();};
+  toggle.onclick=()=>document.body.classList.contains('nav-open')?close():open();
+  backdrop.onclick=()=>{close();toggle.focus();};
+  document.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&document.body.classList.contains('nav-open')){close();toggle.focus();}
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open();search.focus();}
+   if(e.key==='Tab'&&document.body.classList.contains('nav-open')){
+    const focusable=[search,...buttons.filter(b=>!b.hidden)],first=focusable[0],last=focusable.at(-1);
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+   }
+  });
+  mobile.addEventListener('change',close);
+  window.fiNavigate=(tab)=>byTab.get(tab)?.click();
+  let scheduleToken=0,scheduleRows=[],scheduleMore=false,scheduleSignature='',scheduleLoading=false;
+  const scheduleCache=new Map(),topLeagues=['eng.1','esp.1','ger.1','ita.1','fra.1'];
+  const dateFormat=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  function setDate(){
+   const now=new Date();$('shellDate').textContent=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'numeric',month:'long',year:'numeric'}).format(now);
+   $('fiDashToday').textContent=dateFormat.format(now);
+  }
+  function fixtureStatus(f){
+   const s=String(f.status||'');
+   if(f.finished&&Array.isArray(f.score)&&f.score.length===2)return {value:f.score.join(' : '),label:'Zakończony'};
+   if(/IN_PROGRESS|HALFTIME|SECOND_HALF|FIRST_HALF|IN PROGRESS|HALF TIME/i.test(s))return {value:f.time||'—',label:'W trakcie'};
+   if(/POSTPONED|CANCELED|CANCELLED|SUSPENDED/i.test(s))return {value:f.time||'—',label:'Przełożony'};
+   if(f.kickoff>Date.now()/1000)return {value:f.time||'—',label:'Start'};
+   return {value:f.time||'—',label:'Status ESPN'};
+  }
+  function drawSchedule(){
+   const el=$('fiDashSchedule');el.replaceChildren();if(!scheduleRows.length){el.innerHTML='<div class="dash-empty">Brak spotkań w wybranym zakresie.</div>';$('fiDashMore').hidden=true;return;}
+   const slice=scheduleMore?scheduleRows:scheduleRows.slice(0,8);
+   for(const f of slice){
+    const row=document.createElement('div');row.className='dash-fixture';const state=fixtureStatus(f);
+    row.innerHTML='<div class="fi-score"><strong>'+esc(state.value)+'</strong><small>'+esc(state.label)+'</small></div><div class="fi-fixture-meta"><small>'+esc(f.league||espnLeagues[f.leagueId]||'')+'</small><strong>'+esc(f.home||'')+'<br>'+esc(f.away||'')+'</strong></div>';
+    const action=document.createElement('button');action.type='button';action.textContent='Analiza';action.setAttribute('aria-label','Otwórz analizę '+f.home+' – '+f.away);action.onclick=()=>fiOpenMatch(f,f.leagueId);row.append(action);el.append(row);
+   }
+   $('fiDashMore').hidden=scheduleRows.length<=8;$('fiDashMore').textContent=scheduleMore?'Pokaż mniej':'Pokaż wszystkie ('+scheduleRows.length+')';
+  }
+  $('fiDashMore').onclick=()=>{scheduleMore=!scheduleMore;drawSchedule();};
+  async function loadSchedule(force=false){
+   const date=$('fiDashDate').value,league=$('fiDashLeague').value;
+   if(!date)return;
+   const signature=date+'|'+league;
+   if(!force&&scheduleLoading&&signature===scheduleSignature)return;
+   const token=++scheduleToken;scheduleSignature=signature;scheduleLoading=true;scheduleMore=false;scheduleRows=[];
+   $('fiDashSchedule').innerHTML='<div class="dash-load">Pobieranie terminarza ESPN…</div>';$('fiDashScheduleInfo').textContent='';$('fiDashMore').hidden=true;$('fiDashRefresh').disabled=true;
+   const leagues=league==='top'?topLeagues:[league],errors=[],all=[];
+   for(const id of leagues){
+    if(token!==scheduleToken)return;
+    try{
+     const key=date+'|'+id,cached=scheduleCache.get(key);
+     const data=!force&&cached&&Date.now()-cached.at<60000?cached.rows:await callApi('fixtures',{date,league:id});
+     if(!Array.isArray(data))throw Error('Nieprawidłowy terminarz');
+     scheduleCache.set(key,{at:Date.now(),rows:data});
+     for(const f of data)if(f&&Number.isFinite(f.kickoff)&&f.home&&f.away)all.push({...f,leagueId:id,date:f.date||date});
+    }catch(e){errors.push((espnLeagues[id]||id)+': '+e.message);}
+   }
+   if(token!==scheduleToken)return;
+   scheduleLoading=false;$('fiDashRefresh').disabled=false;
+   const completed=f=>f.finished?1:0;
+   scheduleRows=all.sort((a,b)=>completed(a)-completed(b)||a.kickoff-b.kickoff||a.home.localeCompare(b.home,'pl'));
+   drawSchedule();
+   const info=$('fiDashScheduleInfo');info.textContent=(scheduleRows.length?scheduleRows.length+' spotkań':'Brak spotkań')+(errors.length?' · Niepełne dane: '+errors.join(' • '):' · Dane ESPN');
+  }
+  window.fiOpenMatch=async(f,league)=>{
+   const l=league||f?.leagueId;if(!f||!l||!Object.hasOwn(espnLeagues,l)){fiToast('Nie można otworzyć tego spotkania.');return;}
+   if(apiBusy){fiToast('Trwa pobieranie analizy. Spróbuj po jego zakończeniu.');return;}
+   fiNavigate('analysis');$('espnLeague').value=l;$('apiDate').value=f.date||$('fiDashDate').value||archiveToday();
+   await loadFixtures();
+   const selected=apiFixtures.find(x=>String(x.id)===String(f.id));
+   if(!selected){fiToast('Spotkanie nie jest już dostępne w terminarzu ESPN.');return;}
+   $('apiFixture').value=String(selected.id);selectedFixture();$('apiAnalyze').focus();
+  };
+  function renderDashboard(){
+   try{
+    if(!bjStorageOk)throw Error('Dane lokalne niedostępne');
+    const a=bjCapitalStats(bjCapital,bjBets),stats=bjStats(bjBets);
+    $('fiDashBalance').textContent=a.available===null?'Nie ustawiono':bjMoney(a.available);
+    $('fiDashBalance').className='dash-balance '+(a.available!==null&&a.available<0?'negative':'');
+    $('fiDashJournal').innerHTML='<div><small>Wynik kuponów</small><strong class="'+(stats.profit<0?'negative':'positive')+'">'+esc(bjMoney(stats.profit))+'</strong></div><div><small>Oczekujące kupony</small><strong>'+stats.pending+'</strong></div>';
+   }catch(e){$('fiDashBalance').textContent='—';$('fiDashJournal').textContent='Dane lokalne niedostępne.';}
+   try{
+    if(scanContext){
+     const n=Number($('scanSample').value),v=Number($('scanMin').value)/100;
+     const groups=scanGroupRows(scanRows,v,n),count=groups.reduce((s,g)=>s+g.rows.length,0);
+     $('fiDashScan').innerHTML='<p class="dash-scan-meta">'+esc(scanContext.date)+' · '+esc(scanDescribe(scanContext))+'</p><div class="dash-recent-grid"><div><small>Wyniki spełniające próg</small><strong>'+count+'</strong></div><div><small>Mecze</small><strong>'+groups.length+'</strong></div></div>'+(scanBusy?'<p class="muted">Skanowanie w toku</p>':'');
+    }else $('fiDashScan').innerHTML='<p class="muted">Nie uruchomiono jeszcze skanera w tej sesji.</p>';
+   }catch(e){$('fiDashScan').innerHTML='<p class="muted">Brak danych skanera.</p>';}
+   try{
+    if(espnReport?.fixture&&M){const f=espnReport.fixture;$('fiDashAnalysis').innerHTML='<strong>'+esc(f.home+' – '+f.away)+'</strong><p class="dash-scan-meta">'+esc([f.date,f.league].filter(Boolean).join(' · '))+'</p><div class="dash-recent-grid"><div><small>Próba H</small><strong>'+M.h.length+'</strong></div><div><small>Próba A</small><strong>'+M.a.length+'</strong></div></div>';}
+    else $('fiDashAnalysis').innerHTML='<p class="muted">Nie wybrano jeszcze spotkania do analizy.</p>';
+   }catch(e){$('fiDashAnalysis').innerHTML='<p class="muted">Brak analizy.</p>';}
+  }
+  function refresh(){
+   const b=nav.querySelector('button.active');if(!b)return;
+   const tab=b.dataset.tab;
+   document.body.dataset.view=tab;$('currentView').textContent=b.textContent;
    for(const item of buttons){if(item===b)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
-   const status=document.getElementById('status');status.hidden=!['analysis','data','markets','halves','players','simulation','context','advanced'].includes(b.dataset.tab);
+   const status=$('status');status.hidden=!['analysis','data','markets','halves','players','simulation','context','advanced'].includes(tab);
+   for(const item of dock.querySelectorAll('button[data-fi-go]')){const active=item.dataset.fiGo===tab;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
+   const more=$('fiDockMenu');more.classList.toggle('active',!['dashboard','scanner','analysis','journal'].includes(tab));
+   if(tab==='dashboard'){setDate();renderDashboard();if(!scheduleSignature)loadSchedule();}
+  }
+  nav.addEventListener('click',e=>{if(!e.target.closest('button[data-tab]'))return;refresh();search.value='';filterNav();if(document.body.classList.contains('nav-open')){close();toggle.focus();}window.scrollTo({top:0,behavior:'auto'});});
+  document.addEventListener('click',e=>{const b=e.target.closest('button[data-fi-go]');if(b&&!b.disabled)fiNavigate(b.dataset.fiGo);});
+  $('fiDockMenu').onclick=open;
+  $('fiDashDate').value=archiveToday();
+  for(const [id,name] of Object.entries(espnLeagues))$('fiDashLeague').add(new Option(name,id));
+  $('fiDashDate').onchange=()=>loadSchedule();$('fiDashLeague').onchange=()=>loadSchedule();$('fiDashRefresh').onclick=()=>loadSchedule(true);
+  setDate();document.addEventListener('visibilitychange',()=>{if(!document.hidden){setDate();if(document.body.dataset.view==='dashboard')renderDashboard();}});
+  const picker=$('espnLeague')?.closest('.card');if(picker){const title=picker.querySelector('h2');if(title)title.textContent='Wybierz spotkanie';}
+  fiNavigate('dashboard');
  }
- nav.addEventListener('click',e=>{if(!e.target.closest('button[data-tab]'))return;refresh();if(document.body.classList.contains('nav-open')){close();toggle.focus();}window.scrollTo({top:0,behavior:'instant'});});
- document.getElementById('heroScanner').onclick=()=>byTab.get('scanner')?.click();
- document.getElementById('heroNBA').onclick=()=>byTab.get('nba')?.click();
- function setDate(){document.getElementById('shellDate').textContent=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'numeric',month:'long',year:'numeric'}).format(new Date());}
- setDate();document.addEventListener('visibilitychange',()=>{if(!document.hidden)setDate();});
- refresh();
- const picker=document.getElementById('espnLeague')?.closest('.card');
- if(picker){const title=picker.querySelector('h2');if(title)title.textContent='Wybierz spotkanie';}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
 
 </script></body></html>
+
 
