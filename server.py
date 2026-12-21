@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 
 import nba
-import superbet_odds
+import superbet_public as superbet_odds
 
 PASSWORD=os.environ.get('APP_PASSWORD','')
 WARSAW=ZoneInfo('Europe/Warsaw')
@@ -1268,9 +1268,8 @@ class Handler(BaseHTTPRequestHandler):
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
             elif p.path=='/api/superbet/status':
-                data={'configured':superbet_odds.configured(),'provider':'OddsPapi','bookmaker':'Superbet PL'}
+                data={'configured':superbet_odds.configured(),'provider':superbet_odds.PROVIDER,'bookmaker':'Superbet PL','requiresKey':False}
             elif p.path=='/api/superbet/quotes':
-                if not superbet_odds.configured():raise DataError('Ustaw ODDSPAPI_API_KEY na serwerze Render.')
                 fid=int(val('id')); day=date.fromisoformat(val('date'))
                 today=datetime.now(WARSAW).date()
                 if fid<1 or day<today or day>today+timedelta(days=7) or league not in superbet_odds.LEAGUES:raise ValueError()
@@ -1360,6 +1359,15 @@ def startup_probe():
         d=datetime.now(WARSAW).date().isoformat()
         found=day_matches('eng.1',d)
         print(f'ESPN smoke test: {d} Premier League fixtures={len(found)}',flush=True)
+        try:
+            upcoming=next((fixture_info(x) for x in found if x['fixture']['timestamp']>time.time()),None)
+            if upcoming:
+                q=superbet_odds.quotes(upcoming,date.fromisoformat(d),'eng.1')
+                print(f"Superbet public smoke test: matched={q['matched']}; quotes={len(q['quotes'])}; reason={q.get('reason','')}",flush=True)
+            else:
+                print(f"Superbet public smoke test: catalog={len(superbet_odds.catalogue(date.fromisoformat(d)))}",flush=True)
+        except Exception as e:
+            print('Superbet public smoke test: '+str(e),flush=True)
         monthly=espn_events('eng.1',datetime.now(WARSAW).strftime('%Y%m'))
         print(f'ESPN monthly test: events={len(monthly)}',flush=True)
         completed=sorted([m for m in monthly if finished(m)],key=lambda m:m['fixture']['timestamp'],reverse=True)
