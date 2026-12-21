@@ -1,5 +1,5 @@
 /* Superbet PL read-only comparison. Activated only on user request. */
-const sbSupported=new Set(['1x2','ht','second','htft','btts','btts1','btts2','score','goals','goals1','goals2','corners','corners1','corner1x2','cards','shots','player:shots','player:shotsOnTarget','player:goals','player:assists','player:tackles']);
+const sbSupported=new Set(['1x2','ht','second','htft','btts','btts1','btts2','score','goals','goals1','goals2','corners','corners1','corner1x2','shots','player:shots','player:shotsOnTarget','player:goals','player:assists','player:tackles']);
 const sbName=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l').replace(/ø/g,'o').replace(/ß/g,'ss').replace(/[^a-z0-9]+/g,' ').trim();
 function sbRowKey(r){
     if(r.lineMarket&&sbSupported.has(r.lineMarket)&&Number.isFinite(r.line)&&['over','under'].includes(r.direction))
@@ -25,15 +25,15 @@ function sbMetrics(p,odds,factor){
     @media(max-width:650px){#sbPanel .sb-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#sbPanel .sb-event{grid-column:1/-1}#sbPanel .sb-row strong{font-size:15px}}
     `;document.head.append(style);
     const panel=document.createElement('div');panel.className='card';panel.id='sbPanel';
-    panel.innerHTML='<h2>Superbet PL · porównanie kursów</h2><p class="muted">Dane OddsPapi; porównanie tylko zgodnego meczu, rynku, linii i wyniku. Nadwyżka modelowa nie jest gwarancją zysku. Zawodnicy: prognoza warunkowa względem występu i rozliczenia zakładu.</p><label class="sb-check"><input id="sbAuto" type="checkbox" disabled> Automatycznie porównuj po skanowaniu dnia</label><div class="sb-controls"><div><label for="sbNetFactor">Stawka mnożona przez kurs (%)</label><input id="sbNetFactor" type="number" min="1" max="100" step="1" value="88"></div><div><label for="sbMinimum">Min. nadwyżka modelowa (%)</label><input id="sbMinimum" type="number" min="-100" max="1000" step="1" value="0"></div><div><label class="sb-check"><input id="sbPositive" type="checkbox" checked> Tylko nadwyżka powyżej minimum</label></div></div><div class="sb-actions"><button type="button" class="primary" id="sbLoad" disabled>Pobierz kursy Superbet</button><button type="button" id="sbStop" disabled>Przerwij pobieranie</button></div><p id="sbStatus" class="muted" role="status">Sprawdzanie konfiguracji źródła…</p><div id="sbMatches"></div><button id="sbMore" type="button" hidden>Pokaż więcej wyników</button><p class="muted">Obliczenie: p × kurs × część stawki − 1. Domyślne 88% uwzględnia standardowe potrącenie 12% od stawki; bez promocji, zwrotów i podatku od wysokiej wygranej. Kursy zmieniają się — sprawdź aktualną ofertę. Porównanie nie składa zakładów.</p>';
+    panel.innerHTML='<h2>Superbet PL · porównanie kursów</h2><p class="muted">Bezpośrednia publiczna oferta Superbet PL, bez konta i klucza API. Porównujemy tylko zgodny mecz, rynek, linię i wynik. Modele mogą się mylić. Zawodnicy: porównanie po potwierdzeniu pierwszego składu; historia obejmuje wszystkie występy.</p><label class="sb-check"><input id="sbAuto" type="checkbox" checked disabled> Automatycznie porównuj po skanowaniu dnia (maks. 24 mecze naraz)</label><div class="sb-controls"><div><label for="sbNetFactor">Stawka mnożona przez kurs (%)</label><input id="sbNetFactor" type="number" min="1" max="100" step="1" value="88"></div><div><label for="sbMinimum">Min. nadwyżka modelowa (%)</label><input id="sbMinimum" type="number" min="-100" max="1000" step="1" value="0"></div><div><label class="sb-check"><input id="sbPositive" type="checkbox" checked> Tylko nadwyżka powyżej minimum</label></div></div><div class="sb-actions"><button type="button" class="primary" id="sbLoad" disabled>Pobierz kursy Superbet</button><button type="button" id="sbStop" disabled>Przerwij pobieranie</button></div><p id="sbStatus" class="muted" role="status">Sprawdzanie trybu źródła…</p><div id="sbMatches"></div><button id="sbMore" type="button" hidden>Pokaż więcej wyników</button><p class="muted">Obliczenie: p × kurs × część stawki − 1. Domyślne 88% uwzględnia standardowe potrącenie 12% od stawki; bez promocji, zwrotów i podatku od wysokiej wygranej. Kursy zmieniają się — sprawdź aktualną ofertę. Porównanie nie składa zakładów.</p>';
     $('scanner').firstElementChild.insertAdjacentElement('afterend',panel);
     // Avoid provider quota usage unless asked; one batch is capped at twelve matches.
-    const BATCH=12, MAX_AGE=300000;
+    const BATCH=24, MAX_AGE=300000;
     let enabled=false,busy=false,token=0,context=null,state=new Map(),count=50,detail='';
     function reset(){
         token++;busy=false;context=scanContext;state=new Map();count=50;detail='';
         $('sbStop').disabled=true;$('sbMatches').replaceChildren();$('sbMore').hidden=true;
-        if(enabled)$('sbStatus').textContent='Po skanowaniu wczytaj ofertę dla maks. 12 meczów naraz. Kolejne partie możesz pobrać tym samym przyciskiem.';
+        if(enabled)$('sbStatus').textContent='Po skanowaniu wczytaj ofertę dla maks. 24 meczów naraz. Kolejne partie możesz pobrać tym samym przyciskiem.';
     }
     function sourceGroups(){
         if(!scanContext)return [];
@@ -45,7 +45,7 @@ function sbMetrics(p,odds,factor){
         }
         return scanVisibleGroups().map(g=>{
             const ids=byFixture.get(g.key);
-            return {...g,rows:g.rows.filter(r=>sbRowKey(r)&&(!r.player||ids?.get(sbName(r.player))?.size===1))};
+            return {...g,rows:g.rows.filter(r=>sbRowKey(r)&&(!r.player||(r.roster==='Pierwszy skład'&&ids?.get(sbName(r.player))?.size===1)))};
         }).filter(g=>g.rows.length);
     }
     function eligible(){
@@ -71,6 +71,7 @@ function sbMetrics(p,odds,factor){
             }
             const rows=g.rows.flatMap(r=>{
                 const q=quotes.get(sbRowKey(r));if(!q)return [];
+                if(r.player){const side=String(r.teamId)===String(g.fixture.homeId)?'1':String(r.teamId)===String(g.fixture.awayId)?'2':null;if(!side||q.teamSide!==side)return [];}
                 const m=sbMetrics(r.p,q.price,factor);if(!m||only&&m.net<=min)return [];
                 return [{r,q,m,at:s.at}];
             }).sort((a,b)=>b.m.net-a.m.net||b.r.p-a.r.p);
@@ -88,9 +89,9 @@ function sbMetrics(p,odds,factor){
         const matched=groups.filter(g=>state.get(g.key)?.data?.matched).length;
         const done=groups.filter(g=>state.has(g.key)).length;
         const rows=pairs(groups,factor,min),n=rows.reduce((s,g)=>s+g.rows.length,0);
-        if(!busy)$('sbStatus').textContent=(detail?detail+' · ':'')+done+'/'+groups.length+' meczów sprawdzonych · '+matched+' dopasowanych · '+n+' zdarzeń spełnia filtry. Kursy starsze niż 5 minut są ukrywane.';
+        if(!busy)$('sbStatus').textContent=(detail?detail+' · ':'')+(!groups.length?'Brak porównywalnych rynków lub potwierdzonego pierwszego składu. · ':'')+done+'/'+groups.length+' meczów sprawdzonych · '+matched+' dopasowanych · '+n+' zdarzeń spełnia filtry. Kursy starsze niż 5 minut są ukrywane.';
         if(!state.size)return;
-        if(!n){const p=document.createElement('p');p.className='muted';p.textContent='Brak aktualnych kursów zgodnych z filtrami lub brak dodatniej nadwyżki modelowej. Nieznane kursy nie są zastępowane szacunkami.';el.append(p);return;}
+        if(!n){const p=document.createElement('p');p.className='muted';p.textContent='Brak aktualnych kursów zgodnych z filtrami lub brak dodatniej nadwyżki modelowej. Nieznane kursy nie są zastępowane szacunkami. Kursy zawodników są porównywane dopiero po potwierdzeniu pierwszego składu.';el.append(p);return;}
         let remaining=count;
         for(const g of rows){
             if(remaining<=0)break;
@@ -103,7 +104,7 @@ function sbMetrics(p,odds,factor){
                 const signed=v=>(v>0?'+':'')+(v*100).toLocaleString('pl-PL',{maximumFractionDigits:2})+'%';
                 const label=r.player?r.player+' · '+r.event:r.event;
                 const cell=(title,value,cls='')=>'<div><small>'+title+'</small><strong class="'+cls+'">'+esc(value)+'</strong></div>';
-                box.innerHTML='<div class="sb-event"><strong>'+esc(label)+'</strong><small>p = '+esc(pct(r.p))+' · próba '+r.n+(r.player?' · warunkowe':'')+' · pobrano '+esc(new Date(at).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}))+'</small></div>'+cell('Kurs Superbet',fmtNum(q.price))+cell('Kurs uczciwy wg modelu',fmtNum(m.fair))+cell('Próg równowagi',fmtNum(m.breakEven))+cell('Nadwyżka modelowa',signed(m.net),m.net>0?'sb-pos':m.net<0?'sb-neg':'');
+                box.innerHTML='<div class="sb-event"><strong>'+esc(label)+'</strong><small>p = '+esc(pct(r.p))+' · próba '+r.n+(r.player?' · pierwszy skład, model występów':'')+' · pobrano '+esc(new Date(at).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}))+'</small></div>'+cell('Kurs Superbet',fmtNum(q.price))+cell('Kurs uczciwy wg modelu',fmtNum(m.fair))+cell('Próg równowagi',fmtNum(m.breakEven))+cell('Nadwyżka modelowa',signed(m.net),m.net>0?'sb-pos':m.net<0?'sb-neg':'');
                 block.append(box);remaining--;
             }
             el.append(block);
@@ -133,7 +134,7 @@ function sbMetrics(p,odds,factor){
                     if(t!==token)break;
                     errors++;notes.push(e.message);
                     // A quota/auth failure is shared by all requests; do not burn further calls.
-                    if(/limit|klucz|plan|ODDSPAPI|HTTP 429/i.test(e.message)){detail=e.message;break;}
+                    if(/limit|HTTP (401|403|429)/i.test(e.message)){detail=e.message;break;}
                     state.set(g.key,{data:null,at:Date.now()});
                 }
                 checked++;render();
@@ -158,7 +159,7 @@ function sbMetrics(p,odds,factor){
         try{
             const r=await callApi('superbet/status',{});
             enabled=r.configured===true;$('sbAuto').disabled=!enabled;
-            $('sbStatus').textContent=enabled?'Źródło skonfigurowane. Uruchom skan, a następnie pobierz kursy.':'Integracja przygotowana, ale brakuje klucza API. Załóż konto OddsPapi i dodaj ODDSPAPI_API_KEY w Render. Nie wyświetlamy fikcyjnych kursów.';
+            $('sbStatus').textContent=enabled?'Tryb bez konta aktywny. Uruchom skan dnia — kursy zostaną pobrane automatycznie.':'Źródło kursów jest niedostępne. Nie wyświetlamy fikcyjnych kursów.';
             updateButtons();
         }catch(e){$('sbStatus').textContent='Źródło kursów niedostępne: '+e.message;}
     }
