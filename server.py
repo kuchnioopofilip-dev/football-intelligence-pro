@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import nba
 import superbet_public as superbet_odds
+import journal_results
 
 PASSWORD=os.environ.get('APP_PASSWORD','')
 WARSAW=ZoneInfo('Europe/Warsaw')
@@ -1167,7 +1168,7 @@ def html():
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n</script>',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1267,6 +1268,24 @@ class Handler(BaseHTTPRequestHandler):
             if p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
+            elif p.path=='/api/journal/fixtures':
+                d=date.fromisoformat(val('date'))
+                today=datetime.now(WARSAW).date()
+                if d<today-timedelta(days=365) or d>today+timedelta(days=30): raise ValueError()
+                data=journal_results.journal_fixtures(d.isoformat(),ESPN_LEAGUES,espn_events,fixture_info,superbet_odds.team)
+            elif p.path=='/api/journal/result':
+                d=date.fromisoformat(val('date'))
+                fid=int(val('id'))
+                today=datetime.now(WARSAW).date()
+                if fid<1 or league not in ESPN_LEAGUES or d<today-timedelta(days=365) or d>today: raise ValueError()
+                events=espn_events(league,journal_results.journal_range(d.isoformat()))
+                f=next((x for x in events if x['fixture']['id']==fid and fixture_info(x)['date']==d.isoformat()),None)
+                if f is None: raise DataError('Nie znaleziono potwierdzonego meczu.')
+                summary=None
+                if finished(f):
+                    try: summary=espn(league,'summary',event=fid)
+                    except DataError: pass
+                data=journal_results.result_payload(f,summary,fixture_info,confirmed_summary_halves,espn_stats,add_half_counts)
             elif p.path=='/api/superbet/status':
                 data={'configured':superbet_odds.configured(),'provider':superbet_odds.PROVIDER,'bookmaker':'Superbet PL','requiresKey':False}
             elif p.path=='/api/superbet/quotes':
