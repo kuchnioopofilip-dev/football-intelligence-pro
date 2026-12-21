@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 
 import nba
+import superbet_odds
 
 PASSWORD=os.environ.get('APP_PASSWORD','')
 WARSAW=ZoneInfo('Europe/Warsaw')
@@ -1166,7 +1167,7 @@ def html():
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n</script>',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1266,6 +1267,17 @@ class Handler(BaseHTTPRequestHandler):
             if p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
+            elif p.path=='/api/superbet/status':
+                data={'configured':superbet_odds.configured(),'provider':'OddsPapi','bookmaker':'Superbet PL'}
+            elif p.path=='/api/superbet/quotes':
+                if not superbet_odds.configured():raise DataError('Ustaw ODDSPAPI_API_KEY na serwerze Render.')
+                fid=int(val('id')); day=date.fromisoformat(val('date'))
+                today=datetime.now(WARSAW).date()
+                if fid<1 or day<today or day>today+timedelta(days=7) or league not in superbet_odds.LEAGUES:raise ValueError()
+                fixtures=[fixture_info(f) for f in day_matches(league,day.isoformat())]
+                f=next((x for x in fixtures if int(x['id'])==fid),None)
+                if f is None:raise DataError('Nie znaleziono meczu w terminarzu ESPN.')
+                data=superbet_odds.quotes(f,day,league)
             elif p.path=='/api/nba/fixtures':
                 data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
             elif p.path=='/api/nba/history':
@@ -1300,7 +1312,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        except (DataError,nba.NBAError) as e:
+        except (DataError,nba.NBAError,superbet_odds.OddsError) as e:
 
             self.send(
                 400,
@@ -1370,3 +1382,4 @@ if __name__=='__main__':
     # Heavy match probes are opt-in, not run on every cold start.
     if os.environ.get('CUP_PROBE')=='1': threading.Thread(target=cup_probe,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
+
