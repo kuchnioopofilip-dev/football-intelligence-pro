@@ -45,13 +45,40 @@ function nbcCollect(d,offer,n,minHit,now=Date.now()){
  return {verified,stats};
 }
 function nbcFresh(c,now=Date.now()){const at=Date.parse(c.fetchedAt);return Number.isFinite(c.odds)&&c.odds>1&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&c.fixture.kickoff*1000>now;}
+// 100+ has no upper price or leg-count cap. Start from the greatest
+// possible ordinary AKO across all eligible matches; if it reaches the
+// goal, reduce the excess without ever moving below the target.
+function nbcBuildLong(grouped,target){
+ const groups=[...grouped.values()].map(g=>g.slice().sort((a,b)=>b.odds-a.odds||b.p-a.p));
+ const chosen=groups.map(g=>g[0]);
+ if(!chosen.length)return null;
+ const goal=Math.log(target);
+ let total=chosen.reduce((a,r)=>a+Math.log(r.odds),0);
+ if(total<goal-1e-10)return {legs:chosen,odds:chosen.reduce((a,r)=>a*r.odds,1),reached:false};
+ for(;;){
+  let best=null;
+  for(let i=0;i<chosen.length;i++){
+   const prev=chosen[i];if(!prev)continue;
+   for(const next of [null,...groups[i]]){
+    const reduction=Math.log(prev.odds)-(next?Math.log(next.odds):0);
+    if(reduction<=1e-10||total-reduction<goal-1e-10)continue;
+    if(!best||reduction>best.reduction)best={i,next,reduction};
+   }
+  }
+  if(!best)break;
+  chosen[best.i]=best.next;total-=best.reduction;
+ }
+ const legs=chosen.filter(Boolean);
+ return {legs,odds:legs.reduce((a,r)=>a*r.odds,1),reached:true};
+}
 function nbcBuild(rows,target,now=Date.now()){
  const grouped=new Map();
  for(const r of rows.filter(c=>nbcFresh(c,now))){
   const k=String(r.fixture.id);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);
  }
  // Disallow same-match multiplication: ordinary AKO product only.
- const max=target>=100?14:6,lo=target>=100?100:target*.90,hi=target>=100?250:target*1.12;
+ if(target>=100)return nbcBuildLong(grouped,target);
+ const max=6,lo=target*.90,hi=target*1.12;
  const limit=Math.log(hi),goal=Math.log(target);
  let states=[{rows:[],log:0,quality:0}];
  for(const group of grouped.values()){
@@ -161,9 +188,9 @@ function nbcGroupOffer(offer,stat='all',search=''){
   if(fingerprint!==ticketCache){
    ticketCache=fingerprint;
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
-   $('nbcCards').innerHTML='<div class="card"><h2>Zestawy dnia</h2><p class="muted">Data '+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% trafień. Jeden typ z jednego meczu. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('nbcCards').innerHTML='<div class="card"><h2>Zestawy dnia</h2><p class="muted">Data '+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% trafień. 100+ bez limitu liczby meczów i bez górnego limitu kursu. Jeden typ z meczu, ponieważ kurs łączony w tym samym meczu wymaga wyceny bukmachera. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuild(fresh,t.v,now);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div><p class="nbc-time">'+b.legs.length+' różnych meczów · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Nie znaleziono zestawu z aktualnych potwierdzonych kursów w tym zakresie.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
+    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+b.legs.length+' różnych meczów · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Nie znaleziono zestawu z aktualnych potwierdzonych kursów w tym zakresie.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Kursy zmieniają się w czasie.</p></div>';
   }
   $('nbcNavigator').hidden=false;
