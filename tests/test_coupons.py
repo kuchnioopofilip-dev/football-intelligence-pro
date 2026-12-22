@@ -5,6 +5,7 @@ from datetime import datetime, timezone, date
 import nba_coupons as nba
 import nba as espn
 import superbet_public as fb
+import server
 
 NOW=1_800_000_000
 KICK=NOW+3600
@@ -16,6 +17,23 @@ def event(sport,home,away,category,tournament,state=None,kick=KICK):
        'event_name':home+' · '+away,'offer_state_status':state or {'1':1,'2':0}},'markets':[]}
 
 class CouponPrematchTests(unittest.TestCase):
+    def test_football_coupon_schedule_uses_real_daily_calendar(self):
+        day=DAY.isoformat()
+        base={'date':day,'home':'Arsenal','away':'Chelsea','kickoff':KICK,'finished':False,'status':'STATUS_SCHEDULED'}
+        def daily(league,d):
+            self.assertEqual(d,day)
+            if league=='esp.1':raise server.DataError('feed unavailable')
+            return [{**base,'id':2,'kickoff':KICK+60},{**base,'id':1},
+                    {**base,'id':3,'kickoff':NOW},
+                    {**base,'id':4,'status':'STATUS_IN_PROGRESS'},
+                    {**base,'id':5,'date':'2027-01-16'}]
+        with patch.object(server,'day_matches',side_effect=daily) as calendar,patch.object(server,'espn_events') as range_feed,patch.object(server,'fixture_info',side_effect=lambda f:f),patch.object(fb.time,'time',return_value=NOW):
+            result=server.football_coupon_fixtures(day,['eng.1','esp.1'])
+        range_feed.assert_not_called()
+        self.assertEqual(calendar.call_count,2)
+        self.assertEqual([f['id'] for f in result['matches']],[1,2])
+        self.assertEqual(result['unavailable'],['esp.1'])
+
     def test_nba_prematch_catalogue_only(self):
         with patch.object(nba.sb,'request',return_value=({'events':[]},NOW)) as request:
             nba.catalogue(DAY)

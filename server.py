@@ -281,6 +281,11 @@ def day_matches(league,day):
     events=list({m['fixture']['id']:m for m in events}.values())
     return sorted([f for f in events if fixture_info(f)['date']==day],key=lambda f:f['fixture']['timestamp'])
 
+def football_coupon_fixtures(day,leagues):
+    res=journal_results.journal_fixtures(day,leagues,espn_events,fixture_info,superbet_odds.team,daily_events=day_matches)
+    return {'matches':sorted((f for f in res['fixtures'] if superbet_odds.upcoming(f)),key=lambda f:f['kickoff']),
+            'unavailable':res['unavailable'],'provider':'ESPN'}
+
 ALIASES={
  'woncorners':'Corner Kicks','cornerkicks':'Corner Kicks','corners':'Corner Kicks',
  'throwins':'Throw-ins','throwin':'Throw-ins','totalthrowins':'Throw-ins',
@@ -1384,9 +1389,7 @@ class Handler(BaseHTTPRequestHandler):
                 today=datetime.now(WARSAW).date()
                 if not today<=d<=today+timedelta(days=7) or league not in ('all',*superbet_odds.LEAGUES):raise ValueError()
                 leagues=list(superbet_odds.LEAGUES) if league=='all' else [league]
-                res=journal_results.journal_fixtures(d.isoformat(),leagues,espn_events,fixture_info,superbet_odds.team)
-                data={'matches':sorted((f for f in res['fixtures'] if superbet_odds.upcoming(f)),key=lambda f:f['kickoff']),
-                      'unavailable':res['unavailable'],'provider':'ESPN'}
+                data=football_coupon_fixtures(d.isoformat(),leagues)
             elif p.path=='/api/football/coupon-history':
                 d=date.fromisoformat(val('date')); fid=int(val('id')); n=int(val('n','10'))
                 today=datetime.now(WARSAW).date()

@@ -7,12 +7,15 @@ def journal_range(day):
     d=date.fromisoformat(day)
     return (d-timedelta(days=1)).strftime('%Y%m%d')+'-'+(d+timedelta(days=1)).strftime('%Y%m%d')
 
-def journal_fixtures(day, leagues, espn_events, fixture_info, team_key):
+def journal_fixtures(day, leagues, espn_events, fixture_info, team_key, *, daily_events=None):
     dates=journal_range(day)
     def fetch(league):
         try:
             rows=[]
-            for event in espn_events(league,dates):
+            # Coupons use the same Warsaw-date calendar as the quote/history
+            # endpoints instead of requiring a working multi-date query.
+            events=daily_events(league,day) if daily_events is not None else espn_events(league,dates)
+            for event in events:
                 f=fixture_info(event)
                 if f['date']==day:
                     rows.append({**f,'homeKey':team_key(f['home']),'awayKey':team_key(f['away'])})
@@ -149,3 +152,4 @@ def result_payload(f, data, fixture_info, confirmed_summary_halves, espn_stats, 
     bounds=corner10_bounds(data,stats,info)
     result.update(stats=stats,corner10=bounds['min'] if bounds and bounds['min']==bounds['max'] else None,corner10Bounds=bounds,summaryAvailable=True)
     return result
+
