@@ -130,7 +130,7 @@ test('threshold summary counts all verified lines, not just displayed coupon leg
  const make=(id,hits,n=10)=>({fixture:{...nbaFixture,id},hits,n});
  const rows=[make('a',6),make('a',7),make('b',8),make('c',9),make('d',10),make('e',2,3)];
  const counts=ctx.ctHitSummary(rows,.6);
- assert.deepEqual(Array.from(counts,t=>[t.pct,t.count,t.matches]),[[60,6,5],[70,4,4],[80,3,3],[90,2,2],[100,1,1]]);
+ assert.deepEqual(Array.from(counts,t=>[t.pct,t.count,t.matches]),[[10,6,5],[20,6,5],[30,6,5],[40,6,5],[50,6,5],[60,6,5],[70,4,4],[80,3,3],[90,2,2],[100,1,1]]);
  assert.equal(ctx.ctPass(make('x',2,3),.7),false);
 });
 test('prefer higher hit-rate tiers when a target is achievable, preserve target fallback',()=>{
@@ -147,4 +147,15 @@ test('prefer higher hit-rate tiers when a target is achievable, preserve target 
  const stricter=ctx.nbcBuildPreferred(rows,100,now,.8);
  assert.ok(stricter.legs.every(c=>c.hits>=8));
  assert.equal(ctx.nbcBuildPreferred(rows,100,now,1),null);
+});
+
+test('every threshold stays available after selecting a different minimum',()=>{
+ const rows=[{fixture:nbaFixture,hits:6,n:10},{fixture:fbFixture,hits:7,n:10}];
+ for(const selected of [.1,.6,.7,.9,1]){
+  const panel=ctx.ctHitPanel(rows,selected,false);
+  const buttons=Array.from(panel.matchAll(/data-ct-hit="(\d+)" aria-pressed="(true|false)"/g),m=>[Number(m[1]),m[2]]);
+  assert.deepEqual(buttons.map(b=>b[0]),[10,20,30,40,50,60,70,80,90,100]);
+  assert.deepEqual(buttons.filter(b=>b[1]==='true'),[[Math.round(selected*100),'true']]);
+  assert.ok(panel.includes('data-ct-hit="60"'));
+ }
 });
