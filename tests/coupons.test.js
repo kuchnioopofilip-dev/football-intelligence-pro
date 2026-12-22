@@ -69,3 +69,37 @@ test('shared builder never selects a started match or multiplies prices from one
  assert.equal(result.odds,2);
  assert.equal(result.reached,false);
 });
+
+test('both 2.00 and 3.00 always return the closest eligible single or combination',()=>{
+ const make=(id,odds,p=.75)=>({fixture:{...nbaFixture,id},odds,p,offerKickoff:kickoff,fetchedAt:date});
+ const one=make('single',3.04);
+ assert.equal(ctx.nbcBuild([one],3,now).odds,3.04);
+ assert.equal(ctx.nbcBuild([one],2,now).odds,3.04);
+ assert.equal(ctx.nbcBuild([one],2,now).nearTarget,false);
+ assert.equal(ctx.nbcBuild([one],3,now).nearTarget,true);
+ const rows=[make('a',1.5),make('a',2.4),make('b',2),make('c',1.2)];
+ assert.equal(ctx.nbcBuild(rows,2,now).odds,2);
+ const three=ctx.nbcBuild(rows,3,now);
+ assert.equal(three.odds,3);
+ assert.equal(new Set(three.legs.map(x=>x.fixture.id)).size,three.legs.length);
+ assert.equal(ctx.nbcBuild([],2,now),null);
+ assert.equal(ctx.nbcBuild([],3,now),null);
+ const onlyLow=[make('a',1.1),make('b',1.1)];
+ assert.ok(Math.abs(ctx.nbcBuild(onlyLow,3,now).odds-1.21)<1e-10);
+ assert.equal(ctx.nbcBuild(onlyLow,3,now).nearTarget,false);
+ const onlySame=[make('a',1.5),make('a',2)];
+ assert.equal(ctx.nbcBuild(onlySame,3,now).odds,2);
+ const low=Array.from({length:12},(_,i)=>make('low-'+i,1.1));
+ assert.equal(ctx.nbcBuild(low,3,now).legs.length,12);
+});
+test('10 to 100 percent thresholds are enforced without rounding missing observations',()=>{
+ const quote=nbaQuote('PTS',20);
+ const sparse={...nbaData,teams:[{...nbaData.teams[0],players:[{...nbaData.teams[0].players[0],history:Array.from({length:10},(_,i)=>nbaRow(i===0?20:0,0))}]}]};
+ assert.equal(ctx.nbcCollect(sparse,offer([quote]),10,.1,now).verified.length,1);
+ assert.equal(ctx.nbcCollect(sparse,offer([quote]),10,.2,now).verified.length,0);
+ assert.equal(ctx.nbcCollect(sparse,offer([quote]),10,1,now).verified.length,0);
+ const q=fbQuote('player:goals','over',.5,{player:'Player',teamSide:'1'});
+ const varied={...fbData,players:{teams:[{...fbData.players.teams[0],players:[{...fbData.players.teams[0].players[0],history:Array.from({length:10},(_,i)=>({stats:{goals:i===0?1:0}}))}]}]}};
+ assert.equal(ctx.fcCollect(varied,offer([q]),10,.1,now).length,1);
+ assert.equal(ctx.fcCollect(varied,offer([q]),10,.2,now).length,0);
+});

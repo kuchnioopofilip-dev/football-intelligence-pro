@@ -79,49 +79,56 @@ function nbcBuildLong(grouped,target){
  const legs=chosen.filter(Boolean);
  return {legs,odds:legs.reduce((a,r)=>a*r.odds,1),reached:true};
 }
+// The same nearest-price search is used for BOTH 2.00 and 3.00.
+// Seed with every valid single, then consider ordinary AKO combinations
+// with at most one selection from each distinct match. No range-based
+// rejection: a non-empty eligible pool must produce a result for each target.
 function nbcBuild(rows,target,now=Date.now()){
  const grouped=new Map();
  for(const r of rows.filter(c=>nbcFresh(c,now))){
   const k=String(r.fixture.id);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);
  }
- // Disallow same-match multiplication: ordinary AKO product only.
  if(target>=100)return nbcBuildLong(grouped,target);
- const isTwo=target===2;
- // A single quoted selection is a valid result for odds around 2.00.
- // Consider every current single first; it also provides a fallback and
- // a safe upper bound for subsequent multi-match combinations.
- const singles=isTwo?[...grouped.values()].flat().map(r=>({rows:[r],log:Math.log(r.odds),quality:Math.log(r.p),odds:r.odds})):[];
- const distance=s=>Math.abs((s.odds??Math.exp(s.log))-target);
- const rankTwo=(a,b)=>distance(a)-distance(b)||b.quality-a.quality||a.rows.length-b.rows.length;
- const nearestSingle=singles.sort(rankTwo)[0];
- const max=6,lo=target*.90,hi=isTwo&&nearestSingle?target+distance(nearestSingle):target*1.12;
- const limit=Math.log(hi),goal=Math.log(target);
- let states=[{rows:[],log:0,quality:0}];
+ if(!grouped.size||!Number.isFinite(target)||target<=1)return null;
+ const quality=r=>Number.isFinite(r.p)&&r.p>0?Math.log(Math.min(1,r.p)):Math.log(.000001);
+ const epsilon=1e-10,scale=2000;
+ let best=null,bestDist=Infinity;
+ function consider(odds,q,count,prev,leg){
+  const dist=Math.abs(odds-target);
+  if(!best||dist<bestDist-epsilon||(Math.abs(dist-bestDist)<=epsilon&&(q>best.quality+epsilon||Math.abs(q-best.quality)<=epsilon&&count<best.count))){
+   best={odds,quality:q,count,prev,leg};bestDist=dist;
+  }
+ }
+ for(const group of grouped.values())for(const r of group)consider(r.odds,quality(r),1,null,r);
+ // A product above the best known distance can never be improved by
+ // multiplying additional odds (>1). Keep only partial products below
+ // target, bucketed to 0.0005 for bounded work on a full day's football offer.
+ const initial={odds:1,quality:0,count:0,prev:null,leg:null};
+ let states=new Map([[scale,initial]]);
  for(const group of grouped.values()){
-  // Preserve odds diversity, select the better historical rate in each bin.
-  const bins=new Map();
-  for(const r of group){if(Math.log(r.odds)>limit+1e-10)continue;const key=Math.round(Math.log(r.odds)*(isTwo?2000:20));const old=bins.get(key);if(!old||r.p>old.p||(r.p===old.p&&r.threshold>old.threshold))bins.set(key,r);}
-  const ordered=[...bins.values()].sort((a,b)=>b.p-a.p||a.odds-b.odds);
-  const options=isTwo?ordered:ordered.slice(0,42);
-  const expanded=states.slice();
-  for(const st of states){if(st.rows.length>=max)continue;for(const r of options){
-   const log=st.log+Math.log(r.odds);if(log>limit+1e-10)continue;
-   expanded.push({rows:[...st.rows,r],log,quality:st.quality+Math.log(r.p)});
-  }}
-  // Keep the most reliable path for a narrow log-price bucket and count.
-  const best=new Map();
-  for(const st of expanded){const k=st.rows.length+'|'+Math.round(st.log*(isTwo?2000:160));const old=best.get(k);if(!old||st.quality>old.quality)best.set(k,st);}
-  states=[...best.values()].sort((a,b)=>Math.abs(a.log-goal)-Math.abs(b.log-goal)||b.quality-a.quality).slice(0,4200);
+  const byPrice=new Map();
+  for(const r of group){
+   const old=byPrice.get(r.odds);
+   if(!old||quality(r)>quality(old))byPrice.set(r.odds,r);
+  }
+  const opts=[...byPrice.values()].sort((a,b)=>a.odds-b.odds).map(r=>({r,q:quality(r)}));
+  const next=new Map(states);
+  for(const st of states.values())for(const {r,q} of opts){
+   const odds=st.odds*r.odds;
+   if(odds>target+bestDist+epsilon)break;
+   const score=st.quality+q,count=st.count+1;
+   consider(odds,score,count,st,r);
+   if(odds>=target-epsilon)continue;
+   const k=Math.round(odds*scale),old=next.get(k);
+   if(!old||score>old.quality+epsilon||(Math.abs(score-old.quality)<=epsilon&&odds>old.odds)){
+    next.set(k,{odds,quality:score,count,prev:st,leg:r});
+   }
+  }
+  states=next;
  }
- if(isTwo){
-  const best=[...singles,...states.filter(s=>s.rows.length>=2)].sort(rankTwo)[0];
-  if(!best)return null;
-  const odds=best.rows.reduce((a,r)=>a*r.odds,1);
-  return {legs:best.rows,odds,nearTarget:odds>=target*.90&&odds<=target*1.12};
- }
- const valid=states.filter(s=>s.rows.length>=2&&Math.exp(s.log)>=lo-1e-9&&Math.exp(s.log)<=hi+1e-9);
- const best=valid.sort((a,b)=>Math.abs(a.log-goal)-Math.abs(b.log-goal)||b.quality-a.quality||a.rows.length-b.rows.length)[0];
- return best?{legs:best.rows,odds:Math.exp(best.log)}:null;
+ const legs=[];for(let s=best;s?.leg;s=s.prev)legs.push(s.leg);legs.reverse();
+ const odds=legs.reduce((a,r)=>a*r.odds,1);
+ return {legs,odds,nearTarget:odds>=target*.90-epsilon&&odds<=target*1.12+epsilon};
 }
 function nbcOfferFresh(offer,f,now=Date.now()){
  const at=Date.parse(offer?.fetchedAt);return !!offer?.matched&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&!offer.live&&Number.isFinite(offer.offerKickoff)&&offer.offerKickoff*1000>now&&nbcUpcoming(f,now);
@@ -135,7 +142,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
 }
 (function(){
  const root=$('nbaCoupons');if(!root)return;
- root.innerHTML='<div class="card nbc-head"><h2>Kupony NBA</h2><p class="muted">Wybierz statystykę i minimalny odsetek trafień. Wyłącznie aktualne kursy Superbet na mecze przed rozpoczęciem.</p><div class="grid"><div><label>Data meczów (Polska)</label><input id="nbcDate" type="date"></div><div><label>Ostatnie występy</label><select id="nbcN"><option value="5">5</option><option value="10" selected>10</option></select></div><div><label>Minimum trafień historycznych (%)</label><select id="nbcMin"><option value="50">50%</option><option value="60" selected>60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div><div><label for="nbcStat">Rodzaj statystyki zawodnika</label><select id="nbcStat"><option value="all">Wszystkie statystyki</option>'+nbcStats.map(k=>'<option value="'+k+'">'+esc(nbcStatName[k]||nbcLabel[k])+'</option>').join('')+'</select></div></div><div class="actions"><button id="nbcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="nbcRefresh" type="button" disabled>Odśwież same kursy</button><button id="nbcStop" type="button" disabled>Przerwij</button></div><progress id="nbcProgress" value="0" max="1"></progress><p id="nbcStatus" class="muted" role="status" aria-live="polite">Wybierz dzień i uruchom analizę.</p></div><div id="nbcCards"></div><div id="nbcNavigator" class="card" hidden><h2>Mecze NBA</h2><div class="nbc-segment" role="group" aria-label="Widok kursów"><button data-nbc-mode="filtered" aria-pressed="true" type="button">Spełniające filtr</button><button data-nbc-mode="offer" aria-pressed="false" type="button">Pełna oferta</button><button data-nbc-mode="stats" aria-pressed="false" type="button">Średnie</button></div><div class="grid"><div><label>Mecz</label><select id="nbcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label>Szukaj zawodnika lub rynku</label><input id="nbcSearch" type="search" placeholder="np. Jokić, punkty"></div></div><p id="nbcTotals" class="muted"></p><div id="nbcCandidates"></div></div>';
+ root.innerHTML='<div class="card nbc-head"><h2>Kupony NBA</h2><p class="muted">Wybierz statystykę i minimalny odsetek trafień. Wyłącznie aktualne kursy Superbet na mecze przed rozpoczęciem.</p><div class="grid"><div><label>Data meczów (Polska)</label><input id="nbcDate" type="date"></div><div><label>Ostatnie występy</label><select id="nbcN"><option value="5">5</option><option value="10" selected>10</option></select></div><div><label>Minimum trafień historycznych (%)</label><select id="nbcMin"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60" selected>60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div><div><label for="nbcStat">Rodzaj statystyki zawodnika</label><select id="nbcStat"><option value="all">Wszystkie statystyki</option>'+nbcStats.map(k=>'<option value="'+k+'">'+esc(nbcStatName[k]||nbcLabel[k])+'</option>').join('')+'</select></div></div><div class="actions"><button id="nbcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="nbcRefresh" type="button" disabled>Odśwież same kursy</button><button id="nbcStop" type="button" disabled>Przerwij</button></div><progress id="nbcProgress" value="0" max="1"></progress><p id="nbcStatus" class="muted" role="status" aria-live="polite">Wybierz dzień i uruchom analizę.</p></div><div id="nbcCards"></div><div id="nbcNavigator" class="card" hidden><h2>Mecze NBA</h2><div class="nbc-segment" role="group" aria-label="Widok kursów"><button data-nbc-mode="filtered" aria-pressed="true" type="button">Spełniające filtr</button><button data-nbc-mode="offer" aria-pressed="false" type="button">Pełna oferta</button><button data-nbc-mode="stats" aria-pressed="false" type="button">Średnie</button></div><div class="grid"><div><label>Mecz</label><select id="nbcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label>Szukaj zawodnika lub rynku</label><input id="nbcSearch" type="search" placeholder="np. Jokić, punkty"></div></div><p id="nbcTotals" class="muted"></p><div id="nbcCandidates"></div></div>';
  const style=document.createElement('style');style.textContent=`
  :is(#nbaCoupons,#footballCoupons) .nbc-head{background:linear-gradient(125deg,#282138,#191824);border-color:#4b4066}
  :is(#nbaCoupons,#footballCoupons) progress{width:100%;height:8px;accent-color:#b4a5ff;margin:8px 0}
@@ -217,9 +224,9 @@ function nbcGroupOffer(offer,stat='all',search=''){
   if(fingerprint!==ticketCache){
    ticketCache=fingerprint;
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
-   $('nbcCards').innerHTML='<div class="card"><h2>Zestawy dnia</h2><p class="muted">Data '+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. 100+ bez limitu liczby meczów i bez górnego limitu kursu. Jeden typ z meczu, ponieważ kurs łączony w tym samym meczu wymaga wyceny bukmachera. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('nbcCards').innerHTML='<div class="card"><h2>Zestawy dnia</h2><p class="muted">Data '+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. 100+ bez limitu liczby meczów i bez górnego limitu kursu. Jeden typ z meczu. Przy małej liczbie typów cele 2,00 i 3,00 mogą wskazać ten sam najbliższy zestaw. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuild(fresh,t.v,now);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy dostępny kurs przy aktualnych filtrach, poza zakresem 1,80–2,24.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Nie znaleziono zestawu z aktualnych potwierdzonych kursów w tym zakresie.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
+    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
   }
   $('nbcNavigator').hidden=false;
