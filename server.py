@@ -710,9 +710,9 @@ def match_context(league,f,past,stat,officials,h2h):
             sample.append({'fixture':fixture_info(m),'totals':referee_totals(stat.get(mid,{}),m['teams']['home']['id'],m['teams']['away']['id'])})
     return {'h2h':hrows,'referee':official,'refereeHistory':sample,'officialsKnown':sum(x is not None for x in officials.values()),'summariesChecked':len(officials)}
 
-def cup_history_pool(league,cutoff):
+def cup_history_pool(league,cutoff,history_days=365):
     end=datetime.fromtimestamp(cutoff,WARSAW).date()
-    begin=end-timedelta(days=365)
+    begin=end-timedelta(days=history_days)
     sources=(league,)+CUP_HISTORY[league]
     months=[]
     month=begin.replace(day=1)
@@ -791,17 +791,17 @@ def confirmed_summary_halves(data,match,timeline=None):
     if any(hs!=derived[side] for source in (existing,confirmed) for side,hs in source.items() if side in derived): return confirmed
     return derived
 
-def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False):
+def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
     cutoff=min(f['fixture']['timestamp'],int(time.time()))
     history_warnings=[]
     baseline=league
     if league in CUP_HISTORY:
-        past,base_past,baseline,history_warnings=cup_history_pool(league,cutoff)
+        past,base_past,baseline,history_warnings=cup_history_pool(league,cutoff,history_days)
     else:
         end=datetime.fromtimestamp(cutoff,WARSAW).date()
-        begin=end-timedelta(days=365)
+        begin=end-timedelta(days=history_days)
         raw={}
         month=begin.replace(day=1)
         while month<=end:
@@ -1143,6 +1143,7 @@ PLAYER_UI='''<div class="card"><h2>Zawodnicy obu drużyn</h2><p class="muted">Sk
 
 def html():
     s=Path(__file__).with_name('index.html').read_text(encoding='utf-8')
+    s=s.replace('</head>','<meta name="theme-color" content="#161421"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/app-icon-192.png"><link rel="stylesheet" href="/app-mobile.css"></head>',1)
     s=s.replace('<section id="analysis" class="active">','<section id="analysis" class="active">'+UI,1)
     s=s.replace('<button data-tab="markets">Prawdopodobieństwa</button>','<button data-tab="markets">Prawdopodobieństwa</button><button data-tab="halves">Połowy / HT-FT</button>',1)
     s=s.replace('<button data-tab="settings">Ustawienia / eksport</button>','<button data-tab="archive">Archiwum meczów</button><button data-tab="settings">Ustawienia / eksport</button>',1)
@@ -1168,11 +1169,13 @@ def html():
     s=s.replace('Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.','<span id="modelDataStatus">Wybierz mecz i uruchom analizę. Średnie oraz udział xG są automatyczne.</span><br>Okres półtrwania 8 i regresja 3 to domyślne parametry modelu; ich zmiana jest opcjonalna. Nie są statystykami ESPN. Nie trzeba uzupełniać żadnych pól ręcznie.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony NBA</button><button data-tab="footballCoupons">Kupony piłkarskie</button>',1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="couponTracker"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
+    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony NBA</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="couponTracker">Skuteczność typów</button>',1)
     s=s.replace("['Koszykówka',[['nba','◌']]]","['Koszykówka',[['nba','◌'],['nbaCoupons','▧']]]",1)
     s=s.replace("['Piłka nożna',[['analysis','◉']", "['Piłka nożna',[['footballCoupons','▧'],['analysis','◉']",1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace("['Modele i weryfikacja',[['models','▥']", "['Modele i weryfikacja',[['couponTracker','✓'],['models','▥']",1)
+    s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>NBA</span><strong>Kupony NBA</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
+    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1181,13 +1184,13 @@ class Handler(BaseHTTPRequestHandler):
     def send(self, status, data,
              mime='application/json', auth=False):
 
-        b = data.encode('utf-8')
+        b = data if isinstance(data,bytes) else data.encode('utf-8')
 
         self.send_response(status)
 
         self.send_header(
             'Content-Type',
-            mime + '; charset=utf-8'
+            mime if mime.startswith('image/') else mime + '; charset=utf-8'
         )
 
         self.send_header(
@@ -1234,6 +1237,10 @@ class Handler(BaseHTTPRequestHandler):
                 '{"ok":true}'
             )
 
+        assets={'/manifest.webmanifest':'application/manifest+json','/service-worker.js':'application/javascript','/app-icon-192.png':'image/png','/app-icon-512.png':'image/png','/app-mobile.css':'text/css'}
+        if p.path in assets:
+            return self.send(200,Path(__file__).with_name(p.path[1:]).read_bytes(),assets[p.path])
+
         if not PASSWORD:
             return self.send(
                 503,
@@ -1277,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
                 today=datetime.now(WARSAW).date()
                 if d<today-timedelta(days=365) or d>today+timedelta(days=30): raise ValueError()
                 data=journal_results.journal_fixtures(d.isoformat(),ESPN_LEAGUES,espn_events,fixture_info,superbet_odds.team)
-            elif p.path=='/api/journal/result':
+            elif p.path in ('/api/journal/result','/api/football/coupon-result'):
                 d=date.fromisoformat(val('date'))
                 fid=int(val('id'))
                 today=datetime.now(WARSAW).date()
@@ -1290,6 +1297,12 @@ class Handler(BaseHTTPRequestHandler):
                     try: summary=espn(league,'summary',event=fid)
                     except DataError: pass
                 data=journal_results.result_payload(f,summary,fixture_info,confirmed_summary_halves,espn_stats,add_half_counts)
+                if p.path=='/api/football/coupon-result':
+                    data['players']={}
+                    if data['summaryAvailable']:
+                        try:
+                            data['players']={tid:{aid:{'stats':v['stats']} for aid,v in players.items() if v['played'] is True} for tid,players in summary_players(summary).items()}
+                        except (TypeError,KeyError,AttributeError,ValueError): pass
             elif p.path=='/api/superbet/status':
                 data={'configured':superbet_odds.configured(),'provider':superbet_odds.PROVIDER,'bookmaker':'Superbet PL','requiresKey':False}
             elif p.path=='/api/superbet/quotes':
@@ -1311,10 +1324,10 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path=='/api/football/coupon-history':
                 d=date.fromisoformat(val('date')); fid=int(val('id')); n=int(val('n','10'))
                 today=datetime.now(WARSAW).date()
-                if fid<1 or league not in superbet_odds.LEAGUES or not today<=d<=today+timedelta(days=7) or not 5<=n<=30:raise ValueError()
+                if fid<1 or league not in superbet_odds.LEAGUES or not today<=d<=today+timedelta(days=7) or not 5<=n<=60:raise ValueError()
                 f=next((fixture_info(x) for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
                 if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
-                report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all')
+                report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
                 if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
                 data={k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
             elif p.path=='/api/nba/fixtures':
@@ -1328,6 +1341,14 @@ class Handler(BaseHTTPRequestHandler):
                 data=nba_coupons.quotes(f,d)
             elif p.path=='/api/nba/history':
                 data=nba.history(date.fromisoformat(val('date')).isoformat(),int(val('days','90')))
+            elif p.path=='/api/nba/coupon-result':
+                d=date.fromisoformat(val('date')); mid=val('id'); today=datetime.now(WARSAW).date()
+                if not mid.isdigit() or not today-timedelta(days=365)<=d<=today: raise ValueError()
+                data=nba.coupon_result(d.isoformat(),mid)
+            elif p.path=='/api/nba/coupon-history':
+                d=date.fromisoformat(val('date')); mid=val('id'); n=int(val('n','10'));today=datetime.now(WARSAW).date()
+                if not mid.isdigit() or not 5<=n<=60 or not today<=d<=today+timedelta(days=7): raise ValueError()
+                data=nba.analyze(d.isoformat(),mid,n)
             elif p.path=='/api/nba/analysis':
                 n=int(val('n','10')); mid=val('id')
                 if not 5<=n<=30 or not mid.isdigit(): raise ValueError()

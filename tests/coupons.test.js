@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const ctx=vm.createContext({$:()=>null,sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
-for(const f of ['nba_coupons.js','football_coupons.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
+for(const f of ['coupon_tools.js','nba_coupons.js','football_coupons.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
 const now=Date.now(),kickoff=Math.floor(now/1000)+3600;
 const date=new Date(now).toISOString();
 const nbaFixture={id:'1',homeId:'h',awayId:'a',home:'Home',away:'Away',kickoff,state:'pre',statusName:'STATUS_SCHEDULED',finished:false};
@@ -102,4 +102,27 @@ test('10 to 100 percent thresholds are enforced without rounding missing observa
  const varied={...fbData,players:{teams:[{...fbData.players.teams[0],players:[{...fbData.players.teams[0].players[0],history:Array.from({length:10},(_,i)=>({stats:{goals:i===0?1:0}}))}]}]}};
  assert.equal(ctx.fcCollect(varied,offer([q]),10,.1,now).length,1);
  assert.equal(ctx.fcCollect(varied,offer([q]),10,.2,now).length,0);
+});
+test('advanced sample filters respect venue, minimum minutes and data coverage',()=>{
+ const rows=Array.from({length:10},(_,i)=>({venue:i%2?'A':'H',date:'2026-12-01',stats:{MIN:i===0?8:30,PTS:i===2?null:21}}));
+ const hit=r=>({value:r.stats.PTS,hit:r.stats.PTS==null?null:r.stats.PTS>=20});
+ assert.equal(ctx.ctSample(rows,5,hit,{venue:'H',minutes:20,coverage:100},true,'home'),null);
+ const sample=ctx.ctSample(rows,5,hit,{venue:'same',minutes:20,coverage:100},true,'away');
+ assert.equal(sample.hits,5);assert.equal(sample.n,5);assert.equal(sample.observations[0].minutes,30);
+ assert.equal(ctx.ctSample(rows,10,hit,{venue:'all',minutes:0,coverage:100},true),null);
+ const partial=ctx.ctSample(rows,10,hit,{venue:'all',minutes:0,coverage:80},true);
+ assert.equal(partial.n,9);assert.equal(partial.hits,9);assert.equal(partial.observations[2].hit,null);
+});
+test('settlement requires exact finished fixture and observed player stat',()=>{
+ const r={sport:'nba',fixture:{id:'1',homeId:'h',awayId:'a'},teamId:'h',playerId:'p',stat:'PTS',side:'over',threshold:20};
+ const out={fixture:{...nbaFixture,finished:true},summaryAvailable:true,players:{h:{p:{stats:{PTS:20}}}}};
+ assert.equal(ctx.ctSettle(r,out).status,'won');
+ assert.equal(ctx.ctSettle({...r,threshold:21},out).status,'lost');
+ assert.equal(ctx.ctSettle({...r,playerId:'absent'},out),null);
+ assert.equal(ctx.ctSettle(r,{...out,fixture:{...out.fixture,finished:false}}),null);
+ assert.equal(ctx.ctSettle(r,{...out,fixture:{...out.fixture,homeId:'other'}}),null);
+ const fb={sport:'football',fixture:{id:'2',homeId:'h',awayId:'a'},market:'goals2',side:'over',threshold:1.5};
+ const result={fixture:{...fbFixture,finished:true,score:[3,1],ht:[1,0]},summaryAvailable:true,stats:{}};
+ assert.equal(ctx.ctSettle(fb,result).status,'won');
+ assert.equal(ctx.ctSettle(fb,{...result,fixture:{...result.fixture,ht:null}}),null);
 });

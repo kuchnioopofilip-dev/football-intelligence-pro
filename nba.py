@@ -193,6 +193,28 @@ def roster(team):
     visit(d.get('athletes') or [])
     return out
 
+def coupon_result(day,mid):
+    match=next((x for x in fixtures(day) if x['id']==mid),None)
+    if not match: raise NBAError('Nie znaleziono meczu NBA.')
+    out={'fixture':match,'summaryAvailable':False,'players':{},'source':'ESPN'}
+    if not match['finished']: return out
+    try:
+        d=fetch('summary',event=mid)
+        c=d['header']['competitions'][0]
+        if str(c['id'])!=mid: return out
+        status=c['status']['type']
+        if status.get('completed') is not True or status.get('name')!='STATUS_FINAL': return out
+        sides={t['homeAway']:t for t in c['competitors']}
+        if any(str(sides[side]['team']['id'])!=match[side+'Id'] for side in ('home','away')): return out
+        for i,side in enumerate(('home','away')):
+            score=integer(sides[side].get('score'))
+            if score is not None and score!=match['score'][i]: return out
+        _,players=summary_stats(d)
+        out.update(summaryAvailable=True,players={tid:players.get(tid,{}) for tid in (match['homeId'],match['awayId'])})
+    except (NBAError,KeyError,IndexError,TypeError,AttributeError,ValueError): pass
+    return out
+
+
 def analyze(day,mid,n):
     match=next((x for x in fixtures(day) if x['id']==mid),None)
     if not match: raise NBAError('Nie znaleziono meczu NBA w wybranym dniu.')
@@ -225,7 +247,7 @@ def analyze(day,mid,n):
               'kickoff':x['kickoff']})
             for aid,v in p.get(tid,{}).items():
                 row=catalog.setdefault(aid,{'id':aid,'name':v['name'],'position':v.get('position',''),'history':[],'inRoster':False})
-                row['history'].append({'date':x['date'],'opponent':history[-1]['opponent'],'venue':history[-1]['venue'],'starter':v.get('starter'),'stats':v['stats']})
+                row['history'].append({'date':x['date'],'id':x['id'],'kickoff':x['kickoff'],'opponent':history[-1]['opponent'],'venue':history[-1]['venue'],'starter':v.get('starter'),'stats':v['stats']})
         current={}
         if match['kickoff']>int(time.time()):
             try: current=roster(tid)

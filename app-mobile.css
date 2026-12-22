@@ -1,0 +1,20 @@
+.ct-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 18px}
+.ct-quick button{min-width:0;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:7px;min-height:84px;border:1px solid #62557f;border-radius:17px;background:linear-gradient(145deg,#382c54,#242135);padding:13px;color:#f6f1ff}
+.ct-quick button span{font-size:10px;color:#c5b7f6;letter-spacing:.07em}
+.ct-quick button strong{font-size:15px;line-height:1.2}
+.ct-install{display:flex;align-items:center;justify-content:space-between;gap:12px}.ct-install small{display:block;color:#b9b0cc;margin-top:5px}
+.ct-filter,.ct-history{border:1px solid #504761;background:#191723;border-radius:12px;margin:12px 0;padding:10px}
+.ct-filter>summary,.ct-history>summary{cursor:pointer;color:#d4c7ff;font-weight:650;font-size:13px;min-height:30px;display:list-item;padding:5px 0}
+.ct-filter .grid{margin:8px 0}.ct-filter small{color:#bab2cb}
+.ct-link{margin:6px 0;color:#d3c7ff}
+.ct-history p{font-size:12px;margin:12px 0 5px}
+.ct-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto 24px;align-items:center;gap:8px;border-top:1px solid #383244;padding:8px 0;font-size:12px}
+.ct-history-row small,.ct-report-row small{display:block;color:#b9b0cc;font-size:11px;margin:4px 0;overflow-wrap:anywhere}
+.ct-good{color:#9fe0bb;font-weight:700}.ct-bad{color:#ffaaa9;font-weight:700}.ct-muted{color:#c6bbd6}
+.ct-hero{background:linear-gradient(145deg,#282138,#191824);border-color:#4b4066}
+.ct-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:16px 0}
+.ct-metrics>div{border:1px solid #514465;border-radius:14px;background:#1c1928;padding:12px;min-width:0}
+.ct-metrics small{display:block;color:#c4b8db;font-size:11px}.ct-metrics strong{display:block;font-size:26px;color:#d6c7ff;margin-top:5px}
+.ct-report-row{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #393346;padding:12px 0;font-size:13px}
+.ct-report-row>div{min-width:0}.ct-report-row>span{white-space:nowrap;font-size:12px}
+@media(max-width:600px){.ct-quick{gap:7px}.ct-quick button{padding:10px;min-height:78px}.ct-quick button strong{font-size:12px}.ct-quick button span{font-size:9px}.ct-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.ct-install{align-items:flex-start;flex-direction:column}.ct-install button{width:100%}.ct-filter select{min-height:44px}.ct-report-row{gap:7px}.ct-report-row>span{font-size:11px}}
