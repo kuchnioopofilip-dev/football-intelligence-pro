@@ -1,4 +1,5 @@
 import os, json, base64, hmac, time, threading, re, math, traceback
+from html import escape as html_escape
 from collections import OrderedDict
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
@@ -13,8 +14,10 @@ import nba
 import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
+import app_auth
 
 PASSWORD=os.environ.get('APP_PASSWORD','')
+AUTH=app_auth.AuthStore()
 WARSAW=ZoneInfo('Europe/Warsaw')
 LOCK=threading.Lock()
 CACHE=OrderedDict()
@@ -1182,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def send(self, status, data,
-             mime='application/json', auth=False):
+             mime='application/json', auth=False, headers=None):
 
         b = data if isinstance(data,bytes) else data.encode('utf-8')
 
@@ -1214,8 +1217,74 @@ class Handler(BaseHTTPRequestHandler):
                 'Basic realm="Football Intelligence PRO"'
             )
 
+        for k,v in (headers or {}).items():
+            self.send_header(k,v)
+
         self.end_headers()
         self.wfile.write(b)
+
+    def login_page(self, error='', status=200):
+        page=Path(__file__).with_name('login.html').read_text(encoding='utf-8')
+        return self.send(status,page.replace('__ERROR__',html_escape(error)),'text/html',headers={
+            'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            'X-Frame-Options':'DENY',
+            'Referrer-Policy':'no-referrer'
+        })
+
+    def authorized(self):
+        if AUTH.valid(self.headers.get('Cookie',''),PASSWORD):
+            return True
+        provided=self.headers.get('Authorization','')
+        if not provided or not PASSWORD:
+            return False
+        if not AUTH.allowed(self.client_address[0]):
+            return False
+        expected='Basic '+base64.b64encode(('filip:'+PASSWORD).encode()).decode()
+        # Correct legacy Basic credentials still work for existing clients.
+        # Reject malformed/non-ASCII headers rather than throwing an error.
+        try:
+            valid=hmac.compare_digest(provided.encode('ascii'),expected.encode('ascii'))
+        except UnicodeEncodeError:
+            valid=False
+        if valid:
+            AUTH.clear_attempts(self.client_address[0])
+        return valid
+
+    def do_POST(self):
+        if urlparse(self.path).path!='/login':
+            return self.send(404,'{"error":"Nie znaleziono"}')
+        if not PASSWORD:
+            return self.send(503,'Ustaw APP_PASSWORD w Render.','text/plain')
+        # Reject cross-site form submission. Older WebViews may omit
+        # Origin / Fetch Metadata, so accept their ordinary same-site form.
+        origin=self.headers.get('Origin')
+        host=self.headers.get('Host','')
+        allowed_origins={'https://'+host}
+        if host.startswith(('127.0.0.1:', 'localhost:')):
+            allowed_origins.add('http://'+host)
+        if self.headers.get('Sec-Fetch-Site')=='cross-site' or (origin and origin not in allowed_origins):
+            return self.login_page('Otwórz stronę bezpośrednio i spróbuj ponownie.',403)
+        if self.headers.get('Content-Type','').split(';',1)[0].strip().lower()!='application/x-www-form-urlencoded':
+            return self.login_page('Nieprawidłowy formularz. Spróbuj ponownie.',400)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0<length<=4096 or self.headers.get('Transfer-Encoding'):
+                raise ValueError()
+            self.connection.settimeout(8)
+            data=parse_qs(self.rfile.read(length).decode('utf-8'),max_num_fields=4,keep_blank_values=True,errors='strict')
+            user=data.get('username',[])
+            password=data.get('password',[])
+            if len(user)!=1 or len(password)!=1 or len(user[0])>80 or len(password[0])>512:
+                raise ValueError()
+        except (ValueError,UnicodeError,TimeoutError,OSError):
+            return self.login_page('Nieprawidłowy formularz. Spróbuj ponownie.',400)
+        if not AUTH.allowed(self.client_address[0]):
+            return self.login_page('Zbyt wiele prób logowania. Odczekaj minutę i spróbuj ponownie.',429)
+        if not app_auth.matches(user[0],password[0],PASSWORD):
+            return self.login_page('Nieprawidłowy login lub hasło. Spróbuj ponownie.')
+        AUTH.clear_attempts(self.client_address[0])
+        token=AUTH.issue(PASSWORD)
+        return self.send(303,'','text/plain',headers={'Location':'/','Set-Cookie':AUTH.cookie(token)})
 
     def do_GET(self):
         path=urlparse(self.path).path
@@ -1248,20 +1317,15 @@ class Handler(BaseHTTPRequestHandler):
                 'text/plain'
             )
 
-        expected = 'Basic ' + base64.b64encode(
-            ('filip:' + PASSWORD).encode()
-        ).decode()
+        if not self.authorized():
+            if p.path.startswith('/api/'):
+                return self.send(401,json.dumps({'error':'Zaloguj się ponownie.'},ensure_ascii=False))
+            if p.path in ('/','/login'):
+                return self.login_page()
+            return self.send(404,'{"error":"Nie znaleziono"}')
 
-        if not hmac.compare_digest(
-            self.headers.get('Authorization', ''),
-            expected
-        ):
-            return self.send(
-                401,
-                'Zaloguj się.',
-                'text/plain',
-                True
-            )
+        if p.path=='/login':
+            return self.send(303,'','text/plain',headers={'Location':'/'})
 
         def val(k, default=''):
             return q.get(k, [default])[0]

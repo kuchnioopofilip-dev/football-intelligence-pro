@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#161421">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/app-icon-192.png">
+<title>Zaloguj się · Football Intelligence PRO</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark}body{margin:0;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at top,#35294b 0,#171523 46%,#10101a 100%);color:#f5f1ff;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;padding:24px max(20px,env(safe-area-inset-right)) 32px max(20px,env(safe-area-inset-left))}
+main{width:min(100%,400px);background:#201c2b;border:1px solid #514766;border-radius:26px;padding:26px;box-shadow:0 20px 70px #08071080}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:26px}.brand img{height:51px;width:51px;border-radius:14px}.brand strong{display:block;color:#e5ddff;font-size:15px}.brand small{font-size:12px;color:#b8accd}
+h1{font-size:29px;letter-spacing:-.03em;margin:0 0 7px}p{font-size:14px;line-height:1.55;color:#bfb5d0;margin:0 0 24px}label{display:block;margin:15px 0 6px;font-size:13px;font-weight:650;color:#d4cbe6}
+input{display:block;width:100%;min-height:50px;border-radius:12px;border:1px solid #514766;background:#15131f;color:#f5f1ff;padding:12px 14px;font:16px system-ui;-webkit-appearance:none}input:focus{outline:2px solid #ae9bff;outline-offset:2px}button{width:100%;min-height:52px;margin-top:22px;border:0;border-radius:13px;background:#ae9bff;color:#211738;font:700 16px system-ui;cursor:pointer}button:active{background:#cbbfff}#error:empty{display:none}#error{background:#392238;color:#ffc4cc;border:1px solid #855063;border-radius:11px;padding:11px;font-size:13px;margin:12px 0 0}.note{font-size:12px;margin:20px 0 0;color:#a89bbd;text-align:center}
+</style>
+</head>
+<body>
+<main>
+<div class="brand"><img src="/app-icon-192.png" alt=""><div><strong>Football Intelligence</strong><small>SPORT ANALYTICS PRO</small></div></div>
+<h1>Zaloguj się</h1>
+<p>Wpisz swoje dotychczasowe dane, aby przejść do aplikacji.</p>
+<form action="/login" method="post">
+<label for="username">Login</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="filip" required maxlength="80">
+<label for="password">Hasło</label>
+<input type="password" id="password" name="password" autocomplete="current-password" required maxlength="512">
+<div id="error" role="alert">__ERROR__</div>
+<button type="submit">Zaloguj się</button>
+</form>
+<p class="note">Twoje hasło pozostaje niezmienione.</p>
+</main>
+</body>
+</html>
