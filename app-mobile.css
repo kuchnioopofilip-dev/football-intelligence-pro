@@ -29,7 +29,8 @@
 @media(max-width:370px){.ct-coverage-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
 .nbc-all-lines{border:1px solid #49405f;border-radius:12px;margin:12px 0;padding:10px;background:#1a1725}
-.nbc-all-lines>summary{cursor:pointer;font-weight:700;color:#d4caff;padding:5px 0}
+.nbc-all-lines>h3{font-weight:700;color:#d4caff;margin:2px 0 8px;font-size:17px}
+.nbc-all-lines .nbc-rank-rate{color:#a7e4c9;font-weight:750}
 .nbc-all-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;border-top:1px solid #40394c;padding:9px 0}
 .nbc-all-line>div{min-width:0;overflow-wrap:anywhere}
 .nbc-all-line strong{font-size:13px}

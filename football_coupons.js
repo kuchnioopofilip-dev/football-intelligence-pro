@@ -121,7 +121,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   ctControls('fc','football')+'<div class="actions"><button id="fcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="fcRefresh" type="button" disabled>Odśwież same kursy</button><button id="fcStop" type="button" disabled>Przerwij</button></div><progress id="fcProgress" max="1" value="0"></progress><p id="fcStatus" role="status" aria-live="polite" class="muted">Wybierz dzień i uruchom analizę.</p></div>'+
   '<div id="fcCards"></div><div id="fcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="fcMatch">Mecz</label><select id="fcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="fcSearch">Szukaj typu / zawodnika</label><input id="fcSearch" type="search" placeholder="np. gole, rożne, zawodnik"></div></div><p id="fcTotals" class="muted"></p><div id="fcCandidates"></div></div>';
  const today=archiveToday();$('fcDate').min=today;$('fcDate').max=archiveDateShift(today,7);$('fcDate').value=today;
- let seq=0,running=false,config=null,games=[],details=new Map(),fingerprint='',lastLegs=[],matchFingerprint='',nextExpiry=Infinity,searchTimer=null,opened=new Set(),scheduleWarning='';
+ let seq=0,running=false,config=null,games=[],details=new Map(),fingerprint='',lastLegs=[],matchFingerprint='',nextExpiry=Infinity,searchTimer=null,opened=new Set(),scheduleWarning='',allLines=[],allShown=0;
  const item=f=>details.get(fcKey(f));
  const money=v=>Number.isFinite(v)?v.toFixed(2).replace('.',','):'—';
  const eligible=(f,now=Date.now())=>fcUpcoming(f,now)&&(!Number.isFinite(item(f)?.offer?.offerKickoff)||item(f).offer.offerKickoff*1000>now);
@@ -147,17 +147,17 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   const picked=$('fcMatch').value;
   const filter=c=>stat==='all'||c.stat===stat;
   const pool=upcoming.flatMap(f=>activeRows(f,now).filter(filter));
-  const fresh=pool.filter(c=>ctPass(c,config.hit));
+  const fresh=nbcAllEligible(pool,config.hit,now);
   const sig=JSON.stringify([config.date,config.n,config.hit,stat,running,pool.map(c=>[fcKey(c.fixture),c.label,c.odds,c.fetchedAt,c.hits,c.n])]);
   if(sig!==fingerprint){
-   fingerprint=sig;lastLegs=[];ctHistoryReset('fcCards');
-   const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
-   $('fcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+'<h2>Zestawy dnia</h2><p class="muted">'+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% · '+esc(fcCategories[stat])+' . Tasiemka 100+ łączy wszystkie mecze z aktualnymi liniami zgodnymi z filtrem, po jednym typie z każdego meczu. Do obliczeń trafiają wszystkie linie od ustawionego minimum, bez automatycznego podnoszenia progu. Przy małej liczbie typów oba cele mogą wskazać ten sam najbliższy zestaw.</p><div class="nbc-grid">'+targets.map(t=>{
+   fingerprint=sig;lastLegs=[];allLines=fresh;allShown=0;ctHistoryReset('fcCards');
+   const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'}];
+   $('fcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+'<h2>Zestawy dnia</h2><p class="muted">'+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% · '+esc(fcCategories[stat])+'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+esc(t.title)+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(t.v===100?nbcLongSummary(b):'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+'</p>'+
-     (b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. Pokazano maksymalny iloczyn przy wybranym minimum '+Math.round(config.hit*100)+'%.</p>':'')+b.legs.map(leg).join(''):'<p class="muted">Brak aktualnych typów do zestawu z wybranymi filtrami.</p>')+
-     (t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
-   }).join('')+'</div><p class="muted">Dla rynku meczowego wymagamy wybranego pokrycia danych i odsetka trafień w ostatnich '+config.n+' meczach każdej drużyny. Dla zawodnika: ostatnie '+config.n+' potwierdzonych występów. Kadra nie gwarantuje udziału. Nie pokazujemy rynków o niezgodnych zasadach lub bez aktualnego kursu. Trafienia historyczne nie gwarantują wyniku, a kurs łączny jest iloczynem cen.</p></div>';
+    return '<div class="nbc-card"><h3>'+esc(t.title)+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+'</p>'+
+     (b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+b.legs.map(leg).join(''):'<p class="muted">Brak aktualnych typów do zestawu z wybranymi filtrami.</p>')+'</div>';
+   }).join('')+'</div>'+nbcAllLinesSummary(fresh,config.hit,'fc')+'<p class="muted">Dla rynku meczowego wymagamy wybranego pokrycia danych i odsetka trafień w ostatnich '+config.n+' meczach każdej drużyny. Dla zawodnika: ostatnie '+config.n+' potwierdzonych występów. Kadra nie gwarantuje udziału. Nie pokazujemy rynków o niezgodnych zasadach lub bez aktualnego kursu. Trafienia historyczne nie gwarantują wyniku, a kurs łączny jest iloczynem cen.</p></div>';
+   showMoreLines();
   }
   if(!running)ctRecord('football',lastLegs,config);
   $('fcNavigator').hidden=false;
@@ -182,7 +182,8 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  }
  for(const id of ['fcDate','fcLeague','fcN','fcVenue','fcMinutes','fcCoverage'])$(id).onchange=reset;
  for(const id of ['fcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('fcN').value);config.hit=Number($('fcMin').value)/100;render();};
- $('fcCards').addEventListener('click',e=>{const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('fcMin').value=b.dataset.ctHit;$('fcMin').onchange();});
+ function showMoreLines(){allShown=nbcRankPage(allLines,allShown,config.hit,Date.now(),'fc');}
+ $('fcCards').addEventListener('click',e=>{if(e.target.closest('#fcAllMore')&&config){showMoreLines();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('fcMin').value=b.dataset.ctHit;$('fcMin').onchange();});
  $('fcStat').onchange=render;$('fcMatch').onchange=render;$('fcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,160);};
  $('fcStop').onclick=()=>{seq++;setBusy(false);$('fcStatus').textContent='Przerwano. Pokazano tylko pobrane i aktualne dane.';render();};
  async function refresh(f,my){

@@ -64,10 +64,10 @@ test('football player matching and missing or stale odds',()=>{
 test('shared builder never selects a started match or multiplies prices from one match',()=>{
  const base=ctx.fcCollect(fbData,offer([fbQuote('goals','over',2.5),fbQuote('corners','over',9.5)]),5,.8,now);
  const started={...base[0],fixture:{...fbFixture,id:'3',kickoff:now/1000-1},odds:100};
- const result=ctx.nbcBuild([...base,started],100,now);
+ const result=ctx.nbcBuild([...base,started],3,now);
  assert.equal(result.legs.length,1);
  assert.equal(result.odds,2);
- assert.equal(result.reached,false);
+ assert.equal(result.nearTarget,false);
 });
 
 test('both 2.00 and 3.00 always return the closest eligible single or combination',()=>{
@@ -138,10 +138,9 @@ test('exact selected minimum is honored for every target, not silently raised',(
  const rows=[make('a',2,6),make('a',1.98,9),make('b',3,6),make('b',3.09,8),make('x',100,5)];
  assert.equal(ctx.nbcBuildFiltered(rows,2,now,.6).legs[0].hits,6);
  assert.equal(ctx.nbcBuildFiltered(rows,3,now,.6).legs[0].hits,6);
- const long=ctx.nbcBuildFiltered(rows,100,now,.6);
- assert.equal(long.odds,2*3.09);assert.equal(long.reached,false);assert.equal(long.legs.length,2);
- assert.equal(ctx.nbcBuildFiltered(rows,100,now,.8).odds,1.98*3.09);
- assert.equal(ctx.nbcBuildFiltered(rows,100,now,1),null);
+ assert.equal(ctx.nbcBuildFiltered(rows,2,now,.8).odds,1.98);
+ assert.equal(ctx.nbcBuildFiltered(rows,3,now,.8).odds,3.09);
+ assert.equal(ctx.nbcBuildFiltered(rows,2,now,1),null);
 });
 
 test('every threshold stays available after selecting a different minimum',()=>{
@@ -164,14 +163,6 @@ test('multi-day selection deduplicates future fixtures and preserves their real 
  const rows=ctx.nbcUniqueFixtures([{date:a.date,matches:[a,a,c,b]},{date:b.date,matches:[b]}],now);
  assert.deepEqual(Array.from(rows,r=>r.id),['1','2']);
 });
-test('maximum course includes all distinct games in expanded interval and strictly excludes stale quotes',()=>{
- const make=(id,odds,hits=7)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
- const rows=[make('a',3),make('a',2),make('b',3),make('c',3),make('d',3),make('e',3),{...make('expired',99),fetchedAt:new Date(now-181000).toISOString()}];
- const max=ctx.nbcMaxStats(rows,now);
- assert.equal(max.matches,5);assert.equal(max.single,3);assert.equal(max.max,243);
- const b=ctx.nbcBuildFiltered(rows,100,now,.7);assert.ok(b.odds>=100);assert.equal(new Set(b.legs.map(c=>c.fixture.id)).size,b.legs.length);
- assert.equal(ctx.nbcBuildFiltered(rows,100,now,.8),null);
-});
 test('new NBA markets use actual observed complete-game stats and binary milestones',()=>{
  const stats={FTMade:3,FTAttempted:4,'2PTMade':5,'2PTAttempted':7,DD:1,TD:0};
  const data={...nbaData,teams:[{...nbaData.teams[0],players:[{...nbaData.teams[0].players[0],history:Array.from({length:5},()=>({stats}))}]}]};
@@ -180,24 +171,35 @@ test('new NBA markets use actual observed complete-game stats and binary milesto
  assert.equal(rows.length,6);assert.ok(rows.every(r=>r.hits===5));assert.equal(ctx.nbcLegName(rows.at(-1)),'triple-double — nie');
 });
 
-test('one Tasiemka uses the highest real course from every eligible fixture, with no raised minimum',()=>{
- const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
- const rows=[make('a',3,6),make('a',2,7),make('a',1.5,9),make('b',3,6),make('b',2,8),make('c',3,6),make('c',2,7),make('c',1.5,10)];
- const best=ctx.nbcBuildFiltered(rows,100,now,.6);
- assert.equal(best.reached,false);assert.equal(best.maxOdds,27);assert.equal(best.odds,27);assert.ok(best.legs.every(c=>c.hits===6));
- assert.equal(best.legs.length,3);assert.equal(new Set(best.legs.map(c=>c.fixture.id)).size,best.legs.length);
- assert.equal(ctx.nbcLongMix(best.legs),'3 × 60%');
+test('all available lines are ranked from 100% down to the selected minimum in both sports',()=>{
+ const make=(id,odds,hits,n=10)=>({fixture:{...nbaFixture,id},odds,hits,n,p:(hits+1)/(n+2),player:'Player',stat:'PTS',threshold:10,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',3,6),make('a',2,7),make('a',1.5,9),make('b',3,6),make('b',2,8),make('c',3,6),make('c',2,7),make('c',1.5,10),make('low',100,5),{...make('expired',99,10),fetchedAt:new Date(now-181000).toISOString()}];
  const all=ctx.nbcAllEligible(rows,.6,now);assert.equal(all.length,8);
- assert.deepEqual(Array.from(all,c=>c.hits),[6,6,6,7,7,8,9,10]);
- assert.ok(ctx.nbcAllLinesSummary(all,.6).includes('Wszystkie typy od 60% (8)'));
-});
-test('all qualifying lines, including 60, 70, 80 and 90 percent, compete by price; lower and expired lines are excluded',()=>{
- const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
- const rows=[make('a',6,6),make('a',5,9),make('b',5,7),make('b',4,8),make('c',4,8),make('d',2,9),make('e',99,5),{...make('f',99,10),fetchedAt:new Date(now-181000).toISOString()}];
- const res=ctx.nbcBuildFiltered(rows,100,now,.6);
- assert.equal(res.reached,true);assert.equal(res.odds,240);assert.equal(res.legs.length,4);
- assert.equal(ctx.nbcLongMix(res.legs),'1 × 90% · 1 × 80% · 1 × 70% · 1 × 60%');
- assert.equal(ctx.nbcAllEligible(rows,.6,now).length,6);
+ assert.deepEqual(Array.from(all,c=>c.hits),[10,9,8,7,7,6,6,6]);
  assert.equal(ctx.nbcAllEligible(rows,.7,now).length,5);
- const samePrice=[make('a',2,6),make('a',2,9)];assert.equal(ctx.nbcBuildFiltered(samePrice,100,now,.6).legs[0].hits,9);
+ assert.equal(ctx.nbcAllEligible(rows,1,now).length,1);
+ assert.ok(ctx.nbcAllLinesSummary(all,.6).includes('Wszystkie typy od 60% (8)'));
+ assert.ok(ctx.nbcAllLinesSummary(all,.6,'fc').includes('fcAllLinesRows'));
+ assert.equal(ctx.nbcAllEligible([make('a',1.5,2,3),make('b',2,7,10)],.6,now)[0].hits,7);
+});
+test('ranked list is immediately visible, paginated and strictly respects the selected cutoff',()=>{
+ const make=(id,hits)=>({fixture:{...nbaFixture,id},odds:2,hits,n:10,player:'Player '+id,stat:'PTS',threshold:10,offerKickoff:kickoff,fetchedAt:date});
+ const rows=ctx.nbcAllEligible(Array.from({length:52},(_,i)=>make(i,i<50?10-Math.floor(i/10):5)),.6,now);
+ const box={html:'',insertAdjacentHTML(pos,html){this.html+=html;}},button={hidden:true,textContent:''};
+ const oldDollar=ctx.$;ctx.$=id=>id==='nbcAllLinesRows'?box:id==='nbcAllMore'?button:null;ctx.esc=x=>String(x);
+ try{
+  let shown=ctx.nbcRankPage(rows,0,.6,now);
+  assert.equal(shown,40);assert.equal(button.hidden,false);assert.equal(button.textContent,'Pokaż kolejne (10)');
+  assert.ok(box.html.indexOf('100%</b>')<box.html.indexOf('70%</b>'));assert.ok(!box.html.includes('60%</b>'));
+  shown=ctx.nbcRankPage(rows,shown,.6,now);
+  assert.equal(shown,50);assert.equal(button.hidden,true);assert.ok(box.html.includes('60%</b>'));assert.ok(!box.html.includes('50%</b>'));
+ }finally{ctx.$=oldDollar;}
+});
+test('neither coupon screen renders the removed long coupon',()=>{
+ for(const file of ['nba_coupons.js','football_coupons.js']){
+  const code=fs.readFileSync(file,'utf8');
+  assert.ok(!code.includes('Tasiemka 100+'));
+  assert.ok(!code.includes('v:100,title'));
+  assert.ok(code.includes('nbcAllLinesSummary(fresh,config.hit'));
+ }
 });
