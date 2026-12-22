@@ -71,84 +71,20 @@ function nbcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  return {verified,stats};
 }
 function nbcFresh(c,now=Date.now()){const at=Date.parse(c.fetchedAt);return Number.isFinite(c.odds)&&c.odds>1&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&!c.live&&Number.isFinite(c.offerKickoff)&&c.offerKickoff*1000>now&&nbcUpcoming(c.fixture,now);}
-// One quote per fixture. At a reachable total, improve each leg's observed
-// hit rate first; only then trim excess without worsening the remaining legs.
+// One ordinary AKO quote per distinct fixture. ALL rows passing the
+// selected minimum compete by price. Do not silently raise the minimum or
+// trade a higher attainable total for a higher historical percentage.
 function nbcGroupRows(rows){
  const grouped=new Map();
  for(const c of rows){const key=String(c.fixture.id);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(c);}
  return grouped;
 }
 function nbcRate(c){return Number.isFinite(c.hits)&&Number.isFinite(c.n)&&c.n>0?c.hits/c.n:0;}
-function nbcBuildLong(grouped,target,keepAll=false){
- const groups=[...grouped.values()].map(g=>g.slice().sort((a,b)=>b.odds-a.odds||nbcRate(b)-nbcRate(a)||(b.p||0)-(a.p||0)));
- const chosen=groups.map(g=>g[0]);
- if(!chosen.length)return null;
- const goal=Math.log(target),epsilon=1e-10;
- let total=chosen.reduce((a,r)=>a+Math.log(r.odds),0);
- const result=reached=>{const legs=chosen.filter(Boolean);return {legs,odds:legs.reduce((a,r)=>a*r.odds,1),reached};};
- if(total<goal-epsilon)return result(false);
- // Replace expensive low-hit lines with stronger historical lines while
- // the requested total remains attainable. Never lower another leg's rate.
- for(;;){
-  let best=null;
-  for(let i=0;i<chosen.length;i++){
-   const prev=chosen[i];if(!prev)continue;
-   for(const next of groups[i]){
-    const gain=nbcRate(next)-nbcRate(prev),reduction=Math.log(prev.odds/next.odds);
-    if(gain<=epsilon||total-reduction<goal-epsilon)continue;
-    if(!best||gain>best.gain+epsilon||Math.abs(gain-best.gain)<=epsilon&&reduction<best.reduction)best={i,next,gain,reduction};
-   }
-  }
-  if(!best)break;
-  chosen[best.i]=best.next;total-=best.reduction;
- }
- // Trim excess at no historical-rate cost. Removing an unnecessary leg
- // is allowed only for a reached target, not for the mixed fallback.
- for(;;){
-  let best=null;
-  for(let i=0;i<chosen.length;i++){
-   const prev=chosen[i];if(!prev)continue;
-   for(const next of (keepAll?groups[i]:[null,...groups[i]])){
-    if(next&&nbcRate(next)+epsilon<nbcRate(prev))continue;
-    const reduction=Math.log(prev.odds)-(next?Math.log(next.odds):0);
-    if(reduction<=epsilon||total-reduction<goal-epsilon)continue;
-    if(!best||reduction>best.reduction)best={i,next,reduction};
-   }
-  }
-  if(!best)break;
-  chosen[best.i]=best.next;total-=best.reduction;
- }
- return result(true);
-}
-function nbcLongPreferred(eligible,target,now,minimum){
- const grouped=nbcGroupRows(eligible),maxInfo=nbcMaxStats(eligible,now),max=maxInfo.max;
- if(max===null)return null;
- const tiers=[1,.9,.8,.7,.6,.5,.4,.3,.2,.1].filter(v=>v>minimum+1e-10);
- if(max>=target-1e-10){
-  // Find the highest uniform floor that allows the target, then upgrade
-  // individual legs above that floor without losing the target.
-  for(const tier of tiers){
-   const pool=eligible.filter(r=>ctPass(r,tier));
-   const info=nbcMaxStats(pool,now);
-   if(info.matches===maxInfo.matches&&(info.max||0)>=target-1e-10)return {...nbcBuildLong(nbcGroupRows(pool),target,true),maxOdds:max};
-  }
-  return {...nbcBuildLong(grouped,target,true),maxOdds:max};
- }
- // An unreachable target is NOT a reason to default to minimum-hit legs.
- // Raise the historical floor by one UI step independently for every game
- // that has such quotes. Keep minimum-hit lines only in games where no
- // higher tier is available. The next step establishes an attainable
- // reference total, leaving room for individual 80/90/100% upgrades.
- const nextFloor=Math.min(1,(Math.floor(minimum*10+1e-8)+1)/10),followingFloor=Math.min(1,nextFloor+.1);
- const stronger=new Map();let mixedGoal=1;
- for(const [id,g] of grouped){
-  const better=g.filter(c=>ctPass(c,nextFloor)),pool=better.length?better:g;
-  stronger.set(id,pool);
-  const further=pool.filter(c=>ctPass(c,followingFloor));
-  mixedGoal*=Math.max(...(further.length?further:pool).map(c=>c.odds));
- }
- const b=nbcBuildLong(stronger,mixedGoal,true);
- return {...b,reached:false,maxOdds:max,preferred:true};
+function nbcBuildLong(grouped,target){
+ const legs=[...grouped.values()].map(g=>g.slice().sort((a,b)=>b.odds-a.odds||nbcRate(b)-nbcRate(a)||(b.p||0)-(a.p||0))[0]);
+ if(!legs.length)return null;
+ const odds=legs.reduce((p,c)=>p*c.odds,1);
+ return {legs,odds,maxOdds:odds,reached:odds>=target-1e-10};
 }
 // A single unified statistical set, not separate tickets by percentage.
 function nbcLongMix(legs){
@@ -204,17 +140,17 @@ function nbcBuild(rows,target,now=Date.now()){
  const odds=legs.reduce((a,r)=>a*r.odds,1);
  return {legs,odds,nearTarget:odds>=target*.90-epsilon&&odds<=target*1.12+epsilon};
 }
-// Keep the minimum inclusive; prefer stronger history without inventing odds.
-function nbcBuildPreferred(rows,target,now=Date.now(),minimum=0.6){
- const eligible=rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now));
- if(target>=100)return nbcLongPreferred(eligible,target,now,minimum);
- for(const tier of [1,.9,.8,.7].filter(v=>v>minimum+1e-10)){
-  const pool=eligible.filter(r=>ctPass(r,tier));
-  if(!pool.length)continue;
-  const b=nbcBuild(pool,target,now);
-  if(b&&b.nearTarget===true)return b;
- }
- return nbcBuild(eligible,target,now);
+// The user-selected minimum is the only historical-rate cutoff.
+function nbcBuildFiltered(rows,target,now=Date.now(),minimum=0.6){
+ return nbcBuild(rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now)),target,now);
+}
+// All eligible lines remain visible in one optional list inside the long
+// card. They are alternatives, not multiplied same-event odds.
+function nbcAllEligible(rows,minimum,now){
+ return rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now)).slice().sort((a,b)=>a.hits/a.n-b.hits/b.n||b.odds-a.odds);
+}
+function nbcAllLinesSummary(rows,minimum){
+ return '<details class="nbc-all-lines" id="nbcAllLines"><summary>Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</summary><p class="muted">Pełna lista zgodna z wybranym progiem, od najniższego pokrycia. Linia z tego samego meczu jest alternatywą, nie dodatkowym potwierdzonym zdarzeniem AKO.</p><div id="nbcAllLinesRows"></div><button id="nbcAllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></details>';
 }
 function nbcOfferFresh(offer,f,now=Date.now()){
  const at=Date.parse(offer?.fetchedAt);return !!offer?.matched&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&!offer.live&&Number.isFinite(offer.offerKickoff)&&offer.offerKickoff*1000>now&&nbcUpcoming(f,now);
@@ -275,7 +211,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  `;document.head.append(style);
  const today=archiveToday();$('nbcDate').value=today;$('nbcDate').min=today;$('nbcDate').max=archiveDateShift(today,7);
  const nba=$('nba');if(nba){const jump=document.createElement('button');jump.className='primary';jump.type='button';jump.textContent='Kupony NBA · zestawy dnia';jump.dataset.fiGo='nbaCoupons';jump.style.cssText='width:100%;margin-bottom:12px';nba.prepend(jump);}
- let seq=0,running=false,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set();
+ let seq=0,running=false,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set(),allLines=[],allShown=0;
  const money=x=>Number.isFinite(x)?x.toFixed(2).replace('.',','):'—';
  const mean=(v,n)=>Number.isFinite(v)?money(v)+' ('+n+' wyst.)':'—';
  const label=c=>esc(c.player)+' · '+esc(nbcLegName(c));
@@ -306,17 +242,17 @@ function nbcGroupOffer(offer,stat='all',search=''){
   if(!available.has(chosen)&&chosen!=='all')$('nbcMatch').value='all';
   const filter=c=>(stat==='all'||c.stat===stat),find=c=>!search||nbcNorm(c.player+' '+(nbcLabel[c.stat]||'')+' '+c.market).includes(search);
   const pool=upcoming.flatMap(f=>(get(f)?.verified||[]).filter(c=>filter(c)&&nbcFresh(c,now)));
-  const fresh=pool.filter(c=>ctPass(c,config.hit));
+  const fresh=nbcAllEligible(pool,config.hit,now);
   const fingerprint=JSON.stringify([config.dates,config.n,config.hit,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n])]);
   if(fingerprint!==ticketCache){
-   ticketCache=fingerprint;lastLegs=[];ctHistoryReset('nbcCards');
+   ticketCache=fingerprint;lastLegs=[];allLines=fresh;allShown=0;ctHistoryReset('nbcCards');
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
    const max=nbcMaxStats(fresh,now),rangeLabel=config.dates.length>1?config.dates[0]+' – '+config.dates.at(-1):config.date;
    const coverage='<p class="muted">'+max.matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem'+(max.matches?' · najwyższy kurs pojedynczy: '+money(max.single)+' · maksymalny iloczyn (różne mecze): '+money(max.max):'')+'.</p>';
    if(running){$('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,true)+coverage+'<p class="muted">Trwa skanowanie. Zestawy pojawią się po zakończeniu pobierania.</p></div>';return;}
-   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Tasiemka 100+ łączy w jednym zestawie wszystkie mecze mające aktualne linie zgodne z filtrem. Jeden typ z każdego meczu. Jeśli cel jest osiągalny, preferujemy wyższą trafialność historyczną. Przy małej liczbie typów cele 2,00 i 3,00 mogą wskazać ten sam najbliższy zestaw. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
-    const b=nbcBuildPreferred(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(t.v===100?nbcLongSummary(b):'')+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. '+(b.preferred?'Jeden kupon łączy wszystkie dostępne mecze i preferuje wyższe trafienia. Maksymalny iloczyn przy głównym filtrze: '+money(b.maxOdds)+'.':'Pokazano maksymalny iloczyn dla tego progu.')+' Zdarzenia z jednego meczu wymagają osobnego kursu Bet Buildera.</p>'+(config.dates.length===1&&config.date<archiveDateShift(archiveToday(),7)?'<button type="button" data-nbc-expand class="ct-link">Sprawdź też kolejne dni (3 dni)</button>':''):'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
+   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Do obliczeń trafiają wszystkie linie od wybranego minimum do 100%. Tasiemka łączy najwyższy kurs z każdego meczu; niżej dostępna jest pełna lista zgodnych typów. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+    const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
+    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(t.v===100?nbcLongSummary(b):'')+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy faktyczny kurs przy minimum '+Math.round(config.hit*100)+'%: '+fresh.length+' linii z '+b.legs.length+' różnych meczów. Kilka zdarzeń z jednego meczu wymaga rzeczywistej wyceny łącznej Bet Buildera.</p>'+(config.dates.length===1&&config.date<archiveDateShift(archiveToday(),7)?'<button type="button" data-nbc-expand class="ct-link">Sprawdź też kolejne dni (3 dni)</button>':''):'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?(fresh.length?nbcAllLinesSummary(fresh,config.hit):'')+'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
   }
   if(!running)ctRecord('nba',lastLegs,config);
@@ -342,6 +278,13 @@ function nbcGroupOffer(offer,stat='all',search=''){
    return '<details class="nbc-match" data-nbc-match="'+esc(id)+'" '+(expanded?'open':'')+'><summary><span class="nbc-match-title">'+esc(f.home)+' – '+esc(f.away)+'</span><span class="nbc-match-meta">'+esc(f.date)+' · '+esc(f.time)+' czasu PL · '+'Przed meczem'+'</span><span class="nbc-counts"><span class="nbc-chip '+(active?'good':'old')+'">'+count+' kursów '+(active?'aktywnych':count?'zapisanych':'')+'</span><span class="nbc-chip">'+(offer?.markets?.length||0)+' rynków</span><span class="nbc-chip">'+(item.verified||[]).filter(c=>filter(c)&&ctPass(c,config.hit)&&nbcFresh(c,now)).length+' typów z filtrem</span></span></summary><div class="nbc-match-content">'+(item.offerStatus?'<p class="nbc-time">'+esc(item.offerStatus)+'</p>':'')+content+'</div></details>';
   }).join('')||'<p class="muted">Brak meczów przed rozpoczęciem w wybranym dniu.</p>';
  }
+ function showMoreLines(){
+  const box=$('nbcAllLinesRows'),button=$('nbcAllMore');if(!box||!button)return;
+  const now=Date.now(),next=allLines.slice(allShown,allShown+40).filter(c=>nbcFresh(c,now)&&ctPass(c,config.hit));
+  box.insertAdjacentHTML('beforeend',next.map(c=>'<div class="nbc-all-line"><div><strong>'+esc(c.player)+' · '+esc(nbcLegName(c))+'</strong><small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+' · '+esc(c.fixture.date||'')+'</small><small>'+c.hits+'/'+c.n+' · '+Math.round(nbcRate(c)*100)+'% trafień</small></div><b class="nbc-price">'+money(c.odds)+'</b></div>').join(''));
+  allShown+=40;button.hidden=allShown>=allLines.length;button.textContent='Pokaż kolejne ('+Math.max(0,allLines.length-allShown)+')';
+ }
+ $('nbcCards').addEventListener('toggle',e=>{if(e.target.id==='nbcAllLines'&&e.target.open&&!allShown&&config)showMoreLines();},true);
  function updateItem(f){
   const item=get(f);if(!item?.analysis)return;
   const c=nbcCollect(item.analysis,item.offer,config.n,0,Date.now(),config.filters);item.stats=c.stats;item.verified=c.verified;
@@ -350,7 +293,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  function invalidate(){if(!running){config=null;games=[];details.clear();openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
  for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
  for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();};
- $('nbcCards').addEventListener('click',e=>{if(e.target.closest('button[data-nbc-expand]')&&!running){$('nbcRange').value='3';$('nbcStart').click();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
+ $('nbcCards').addEventListener('click',e=>{if(e.target.closest('#nbcAllMore')&&config){showMoreLines();return;}if(e.target.closest('button[data-nbc-expand]')&&!running){$('nbcRange').value='3';$('nbcStart').click();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
  $('nbcStat').onchange=render;$('nbcMatch').onchange=render;
  $('nbcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,180);};
  root.addEventListener('click',e=>{const b=e.target.closest('button[data-nbc-mode]');if(!b)return;mode=b.dataset.nbcMode;for(const x of root.querySelectorAll('button[data-nbc-mode]'))x.setAttribute('aria-pressed',String(x.dataset.nbcMode===mode));render();});

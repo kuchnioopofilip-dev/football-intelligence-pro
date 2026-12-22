@@ -27,3 +27,10 @@
 .ct-ticket-floor{font-size:12px;color:#cbbfe9;margin:6px 0 8px}.ct-ticket-floor strong{color:#a6e9c9}
 @media(max-width:600px){.ct-coverage-grid{gap:5px}.ct-coverage-tile{padding:9px 2px;min-height:72px}.ct-coverage-tile>strong{font-size:18px}.ct-coverage-tile>small{font-size:9px}}
 @media(max-width:370px){.ct-coverage-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.nbc-all-lines{border:1px solid #49405f;border-radius:12px;margin:12px 0;padding:10px;background:#1a1725}
+.nbc-all-lines>summary{cursor:pointer;font-weight:700;color:#d4caff;padding:5px 0}
+.nbc-all-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;border-top:1px solid #40394c;padding:9px 0}
+.nbc-all-line>div{min-width:0;overflow-wrap:anywhere}
+.nbc-all-line strong{font-size:13px}
+.nbc-all-line small{display:block;color:#b9b0cc;font-size:11px;margin-top:3px}
