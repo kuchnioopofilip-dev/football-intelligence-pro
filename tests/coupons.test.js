@@ -143,7 +143,7 @@ test('prefer higher hit-rate tiers when a target is achievable, preserve target 
  const enough=ctx.nbcBuildPreferred(long,100,now,.6);
  assert.equal(enough.reached,true);assert.ok(enough.legs.every(c=>c.hits===7));assert.equal(enough.odds,100);
  const short=ctx.nbcBuildPreferred(rows,100,now,.6);
- assert.equal(short.reached,false);assert.equal(short.odds,2*3.09);
+ assert.equal(short.reached,false);assert.equal(short.odds,1.98*3.09);assert.equal(short.maxOdds,2*3.09);assert.ok(short.legs.every(c=>c.hits>=8));
  const stricter=ctx.nbcBuildPreferred(rows,100,now,.8);
  assert.ok(stricter.legs.every(c=>c.hits>=8));
  assert.equal(ctx.nbcBuildPreferred(rows,100,now,1),null);
@@ -183,4 +183,26 @@ test('new NBA markets use actual observed complete-game stats and binary milesto
  const qs=[nbaQuote('FTMade',3),nbaQuote('FTAttempted',4),nbaQuote('2PTMade',5),nbaQuote('2PTAttempted',7),nbaQuote('DD',1),{...nbaQuote('TD',0),direction:'under'}];
  const rows=ctx.nbcCollect(data,offer(qs),5,1,now).verified;
  assert.equal(rows.length,6);assert.ok(rows.every(r=>r.hits===5));assert.equal(ctx.nbcLegName(rows.at(-1)),'triple-double — nie');
+});
+
+test('Tasiemka prioritizes higher historical hits even when 100 is impossible; max odds remain an explicit alternative',()=>{
+ const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',3,6),make('a',2,7),make('a',1.5,9),make('b',3,6),make('b',2,8),make('c',3,6),make('c',2,7),make('c',1.5,10)];
+ const best=ctx.nbcLongChoice(rows,now,.6,'auto');
+ assert.equal(best.reached,false);assert.equal(best.maxOdds,27);assert.ok(best.legs.some(c=>c.hits>=8));assert.ok(best.legs.every(c=>c.hits>=6));
+ assert.equal(new Set(best.legs.map(c=>c.fixture.id)).size,best.legs.length);
+ assert.equal(ctx.nbcLongChoice(rows,now,.6,'60').odds,27);
+ for(const tier of ['70','80','90','100']){const result=ctx.nbcLongChoice(rows,now,.6,tier);assert.ok(result.legs.every(c=>c.hits/c.n>=Number(tier)/100));}
+ const panel=ctx.nbcLongPanel(rows,.6,'auto',now);
+ for(const value of ['auto','60','70','80','90','100'])assert.ok(panel.includes('data-ct-long="'+value+'"'));
+ assert.equal(ctx.nbcLongPanel(rows,.8,'80',now).includes('data-ct-long="60"'),false);
+});
+test('Tasiemka 100+ improves individual hit rates while preserving attainable target and strict minimum',()=>{
+ const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',6,6),make('a',5,9),make('b',6,6),make('b',5,8),make('c',6,6),make('c',4,7)];
+ const res=ctx.nbcBuildPreferred(rows,100,now,.6);
+ assert.equal(res.reached,true);assert.ok(res.odds>=100);assert.ok(res.legs.some(c=>c.hits===9));assert.ok(res.legs.every(c=>c.hits>=7));
+ const low=[make('a',5,6),make('a',1.5,8),make('b',5,6),make('b',4,9),make('c',5,6)];
+ const mixed=ctx.nbcBuildPreferred(low,100,now,.6);
+ assert.equal(mixed.reached,true);assert.equal(mixed.odds,100);assert.ok(mixed.legs.some(c=>c.hits===9));
 });

@@ -71,41 +71,98 @@ function nbcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  return {verified,stats};
 }
 function nbcFresh(c,now=Date.now()){const at=Date.parse(c.fetchedAt);return Number.isFinite(c.odds)&&c.odds>1&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&!c.live&&Number.isFinite(c.offerKickoff)&&c.offerKickoff*1000>now&&nbcUpcoming(c.fixture,now);}
-// 100+ has no upper price or leg-count cap. Start from the greatest
-// possible ordinary AKO across all eligible matches; if it reaches the
-// goal, reduce the excess without ever moving below the target.
-function nbcBuildLong(grouped,target){
- const groups=[...grouped.values()].map(g=>g.slice().sort((a,b)=>b.odds-a.odds||b.p-a.p));
+// One quote per fixture. At a reachable total, improve each leg's observed
+// hit rate first; only then trim excess without worsening the remaining legs.
+function nbcGroupRows(rows){
+ const grouped=new Map();
+ for(const c of rows){const key=String(c.fixture.id);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(c);}
+ return grouped;
+}
+function nbcRate(c){return Number.isFinite(c.hits)&&Number.isFinite(c.n)&&c.n>0?c.hits/c.n:0;}
+function nbcBuildLong(grouped,target,keepAll=false){
+ const groups=[...grouped.values()].map(g=>g.slice().sort((a,b)=>b.odds-a.odds||nbcRate(b)-nbcRate(a)||(b.p||0)-(a.p||0)));
  const chosen=groups.map(g=>g[0]);
  if(!chosen.length)return null;
- const goal=Math.log(target);
+ const goal=Math.log(target),epsilon=1e-10;
  let total=chosen.reduce((a,r)=>a+Math.log(r.odds),0);
- if(total<goal-1e-10)return {legs:chosen,odds:chosen.reduce((a,r)=>a*r.odds,1),reached:false};
+ const result=reached=>{const legs=chosen.filter(Boolean);return {legs,odds:legs.reduce((a,r)=>a*r.odds,1),reached};};
+ if(total<goal-epsilon)return result(false);
+ // Replace expensive low-hit lines with stronger historical lines while
+ // the requested total remains attainable. Never lower another leg's rate.
  for(;;){
   let best=null;
   for(let i=0;i<chosen.length;i++){
    const prev=chosen[i];if(!prev)continue;
-   for(const next of [null,...groups[i]]){
+   for(const next of groups[i]){
+    const gain=nbcRate(next)-nbcRate(prev),reduction=Math.log(prev.odds/next.odds);
+    if(gain<=epsilon||total-reduction<goal-epsilon)continue;
+    if(!best||gain>best.gain+epsilon||Math.abs(gain-best.gain)<=epsilon&&reduction<best.reduction)best={i,next,gain,reduction};
+   }
+  }
+  if(!best)break;
+  chosen[best.i]=best.next;total-=best.reduction;
+ }
+ // Trim excess at no historical-rate cost. Removing an unnecessary leg
+ // is allowed only for a reached target, not for the mixed fallback.
+ for(;;){
+  let best=null;
+  for(let i=0;i<chosen.length;i++){
+   const prev=chosen[i];if(!prev)continue;
+   for(const next of (keepAll?groups[i]:[null,...groups[i]])){
+    if(next&&nbcRate(next)+epsilon<nbcRate(prev))continue;
     const reduction=Math.log(prev.odds)-(next?Math.log(next.odds):0);
-    if(reduction<=1e-10||total-reduction<goal-1e-10)continue;
+    if(reduction<=epsilon||total-reduction<goal-epsilon)continue;
     if(!best||reduction>best.reduction)best={i,next,reduction};
    }
   }
   if(!best)break;
   chosen[best.i]=best.next;total-=best.reduction;
  }
- const legs=chosen.filter(Boolean);
- return {legs,odds:legs.reduce((a,r)=>a*r.odds,1),reached:true};
+ return result(true);
+}
+function nbcLongPreferred(eligible,target,now,minimum){
+ const grouped=nbcGroupRows(eligible),max=nbcMaxStats(eligible,now).max;
+ if(max===null)return null;
+ const tiers=[1,.9,.8,.7,.6,.5,.4,.3,.2,.1].filter(v=>v>minimum+1e-10);
+ if(max>=target-1e-10){
+  // Find the highest uniform floor that allows the target, then upgrade
+  // individual legs above that floor without losing the target.
+  for(const tier of tiers){
+   const pool=eligible.filter(r=>ctPass(r,tier));
+   if((nbcMaxStats(pool,now).max||0)>=target-1e-10)return {...nbcBuildLong(nbcGroupRows(pool),target),maxOdds:max};
+  }
+  return {...nbcBuildLong(grouped,target),maxOdds:max};
+ }
+ // An unreachable target is NOT a reason to default to minimum-hit legs.
+ // Use the next available ten-point step per fixture to establish a real
+ // alternative total, then raise individual hit rates across the whole pool.
+ // Keep all distinct games and report the genuine maximum separately.
+ const nextFloor=Math.min(1,(Math.floor(minimum*10+1e-8)+1)/10);
+ let mixedGoal=1;
+ for(const g of grouped.values()){
+  const better=g.filter(c=>ctPass(c,nextFloor));
+  mixedGoal*=Math.max(...(better.length?better:g).map(c=>c.odds));
+ }
+ const b=nbcBuildLong(grouped,mixedGoal,true);
+ return {...b,reached:false,maxOdds:max,preferred:true};
+}
+function nbcLongChoice(rows,now,minimum,choice='auto'){
+ const floor=choice==='auto'?minimum:Math.max(minimum,Number(choice)/100);
+ const eligible=rows.filter(c=>ctPass(c,floor)&&nbcFresh(c,now));
+ if(choice==='auto')return nbcLongPreferred(eligible,100,now,minimum);
+ const b=nbcBuildLong(nbcGroupRows(eligible),100);
+ return b?{...b,maxOdds:nbcMaxStats(eligible,now).max}:null;
+}
+function nbcLongPanel(rows,minimum,choice,now){
+ const options=ctHitSummary(rows).filter(t=>t.pct>=Math.round(minimum*100));
+ return '<div class="ct-long-options"><strong>Wariant Tasiemki</strong><div class="ct-long-options-grid"><button type="button" data-ct-long="auto" aria-pressed="'+(choice==='auto')+'">Wyższe trafienia</button>'+options.map(t=>{const max=nbcMaxStats(rows.filter(c=>ctPass(c,t.pct/100)),now).max;return '<button type="button" data-ct-long="'+t.pct+'" aria-pressed="'+(choice===String(t.pct))+'" '+(max===null?'disabled':'')+'>'+t.pct+'%+ <small>'+(max===null?'brak linii':'maks. '+max.toFixed(2).replace('.',','))+'</small></button>';}).join('')+'</div><small>Progi są dolnymi granicami: np. 70%+ obejmuje też 80%, 90% i 100%. Przełączaj wariant bez zmiany głównego filtra.</small></div>';
 }
 // The same nearest-price search is used for BOTH 2.00 and 3.00.
 // Seed with every valid single, then consider ordinary AKO combinations
 // with at most one selection from each distinct match. No range-based
 // rejection: a non-empty eligible pool must produce a result for each target.
 function nbcBuild(rows,target,now=Date.now()){
- const grouped=new Map();
- for(const r of rows.filter(c=>nbcFresh(c,now))){
-  const k=String(r.fixture.id);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);
- }
+ const grouped=nbcGroupRows(rows.filter(c=>nbcFresh(c,now)));
  if(target>=100)return nbcBuildLong(grouped,target);
  if(!grouped.size||!Number.isFinite(target)||target<=1)return null;
  const quality=r=>Number.isFinite(r.p)&&r.p>0?Math.log(Math.min(1,r.p)):Math.log(.000001);
@@ -148,15 +205,15 @@ function nbcBuild(rows,target,now=Date.now()){
  const odds=legs.reduce((a,r)=>a*r.odds,1);
  return {legs,odds,nearTarget:odds>=target*.90-epsilon&&odds<=target*1.12+epsilon};
 }
-// Prefer higher historical hit-rate floors whenever the intended odds
-// remain achievable. If not, retain the original nearest/max-price fallback.
+// Keep the minimum inclusive; prefer stronger history without inventing odds.
 function nbcBuildPreferred(rows,target,now=Date.now(),minimum=0.6){
  const eligible=rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now));
+ if(target>=100)return nbcLongPreferred(eligible,target,now,minimum);
  for(const tier of [1,.9,.8,.7].filter(v=>v>minimum+1e-10)){
   const pool=eligible.filter(r=>ctPass(r,tier));
   if(!pool.length)continue;
   const b=nbcBuild(pool,target,now);
-  if(b&&(target>=100?b.reached===true:b.nearTarget===true))return b;
+  if(b&&b.nearTarget===true)return b;
  }
  return nbcBuild(eligible,target,now);
 }
@@ -219,7 +276,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  `;document.head.append(style);
  const today=archiveToday();$('nbcDate').value=today;$('nbcDate').min=today;$('nbcDate').max=archiveDateShift(today,7);
  const nba=$('nba');if(nba){const jump=document.createElement('button');jump.className='primary';jump.type='button';jump.textContent='Kupony NBA · zestawy dnia';jump.dataset.fiGo='nbaCoupons';jump.style.cssText='width:100%;margin-bottom:12px';nba.prepend(jump);}
- let seq=0,running=false,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set();
+ let seq=0,running=false,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set(),longChoice='auto';
  const money=x=>Number.isFinite(x)?x.toFixed(2).replace('.',','):'—';
  const mean=(v,n)=>Number.isFinite(v)?money(v)+' ('+n+' wyst.)':'—';
  const label=c=>esc(c.player)+' · '+esc(nbcLegName(c));
@@ -251,7 +308,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const filter=c=>(stat==='all'||c.stat===stat),find=c=>!search||nbcNorm(c.player+' '+(nbcLabel[c.stat]||'')+' '+c.market).includes(search);
   const pool=upcoming.flatMap(f=>(get(f)?.verified||[]).filter(c=>filter(c)&&nbcFresh(c,now)));
   const fresh=pool.filter(c=>ctPass(c,config.hit));
-  const fingerprint=JSON.stringify([config.dates,config.n,config.hit,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n])]);
+  const fingerprint=JSON.stringify([config.dates,config.n,config.hit,stat,running,longChoice,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n])]);
   if(fingerprint!==ticketCache){
    ticketCache=fingerprint;lastLegs=[];ctHistoryReset('nbcCards');
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
@@ -259,8 +316,8 @@ function nbcGroupOffer(offer,stat='all',search=''){
    const coverage='<p class="muted">'+max.matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem'+(max.matches?' · najwyższy kurs pojedynczy: '+money(max.single)+' · maksymalny iloczyn (różne mecze): '+money(max.max):'')+'.</p>';
    if(running){$('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,true)+coverage+'<p class="muted">Trwa skanowanie. Zestawy pojawią się po zakończeniu pobierania.</p></div>';return;}
    $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. 100+ bez limitu liczby meczów i bez górnego limitu kursu. Jeden typ z meczu. Jeśli cel jest osiągalny, preferujemy wyższą trafialność historyczną. Przy małej liczbie typów cele 2,00 i 3,00 mogą wskazać ten sam najbliższy zestaw. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
-    const b=nbcBuildPreferred(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100 przy wybranym minimum: dostępne są linie z '+max.matches+' różnych meczów. Pokazano faktyczny maksymalny iloczyn. Zdarzenia z jednego meczu wymagają osobnego kursu Bet Buildera.</p>'+(config.dates.length===1&&config.date<archiveDateShift(archiveToday(),7)?'<button type="button" data-nbc-expand class="ct-link">Sprawdź też kolejne dni (3 dni)</button>':''):'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
+    const b=t.v===100?nbcLongChoice(fresh,now,config.hit,longChoice):nbcBuildPreferred(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
+    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(t.v===100?nbcLongPanel(fresh,config.hit,longChoice,now):'')+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. '+(b.preferred?'Wariant preferuje wyższe trafienia; maksymalny możliwy iloczyn przy głównym filtrze: '+money(b.maxOdds)+'.':'Pokazano maksymalny iloczyn dla tego progu.')+' Zdarzenia z jednego meczu wymagają osobnego kursu Bet Buildera.</p>'+(config.dates.length===1&&config.date<archiveDateShift(archiveToday(),7)?'<button type="button" data-nbc-expand class="ct-link">Sprawdź też kolejne dni (3 dni)</button>':''):'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
   }
   if(!running)ctRecord('nba',lastLegs,config);
@@ -293,8 +350,8 @@ function nbcGroupOffer(offer,stat='all',search=''){
  function setBusy(b){running=b;$('nbcStart').disabled=b;$('nbcStop').disabled=!b;$('nbcRefresh').disabled=b||!games.length;for(const id of ['nbcDate','nbcRange','nbcN','nbcMin','nbcVenue','nbcMinutes','nbcCoverage'])$(id).disabled=b;}
  function invalidate(){if(!running){config=null;games=[];details.clear();openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
  for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
- for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();};
- $('nbcCards').addEventListener('click',e=>{if(e.target.closest('button[data-nbc-expand]')&&!running){$('nbcRange').value='3';$('nbcStart').click();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
+ for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;longChoice='auto';render();};
+ $('nbcCards').addEventListener('click',e=>{const v=e.target.closest('button[data-ct-long]');if(v&&!running&&config){longChoice=v.dataset.ctLong;render();return;}if(e.target.closest('button[data-nbc-expand]')&&!running){$('nbcRange').value='3';$('nbcStart').click();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
  $('nbcStat').onchange=render;$('nbcMatch').onchange=render;
  $('nbcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,180);};
  root.addEventListener('click',e=>{const b=e.target.closest('button[data-nbc-mode]');if(!b)return;mode=b.dataset.nbcMode;for(const x of root.querySelectorAll('button[data-nbc-mode]'))x.setAttribute('aria-pressed',String(x.dataset.nbcMode===mode));render();});
@@ -339,7 +396,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const dates=nbcDateRange($('nbcDate').value,Number($('nbcRange').value),archiveToday());
   if(!dates.length){$('nbcStatus').textContent='Wybierz datę od dziś do 7 dni naprzód.';return;}
   const my=++seq;
-  config={date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
+  longChoice='auto';config={date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
   $('nbcProgress').max=dates.length;$('nbcProgress').value=0;
   try{
    const schedules=[];
