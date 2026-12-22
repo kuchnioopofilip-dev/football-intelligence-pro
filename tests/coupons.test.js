@@ -185,17 +185,13 @@ test('new NBA markets use actual observed complete-game stats and binary milesto
  assert.equal(rows.length,6);assert.ok(rows.every(r=>r.hits===5));assert.equal(ctx.nbcLegName(rows.at(-1)),'triple-double — nie');
 });
 
-test('Tasiemka prioritizes higher historical hits even when 100 is impossible; max odds remain an explicit alternative',()=>{
+test('one Tasiemka uses all eligible fixtures and mixes higher hits when 100 is impossible',()=>{
  const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
  const rows=[make('a',3,6),make('a',2,7),make('a',1.5,9),make('b',3,6),make('b',2,8),make('c',3,6),make('c',2,7),make('c',1.5,10)];
- const best=ctx.nbcLongChoice(rows,now,.6,'auto');
+ const best=ctx.nbcBuildPreferred(rows,100,now,.6);
  assert.equal(best.reached,false);assert.equal(best.maxOdds,27);assert.ok(best.legs.some(c=>c.hits>=8));assert.ok(best.legs.every(c=>c.hits>=7));
- assert.equal(new Set(best.legs.map(c=>c.fixture.id)).size,best.legs.length);
- assert.equal(ctx.nbcLongChoice(rows,now,.6,'60').odds,27);
- for(const tier of ['70','80','90','100']){const result=ctx.nbcLongChoice(rows,now,.6,tier);assert.ok(result.legs.every(c=>c.hits/c.n>=Number(tier)/100));}
- const panel=ctx.nbcLongPanel(rows,.6,'auto',now);
- for(const value of ['auto','60','70','80','90','100'])assert.ok(panel.includes('data-ct-long="'+value+'"'));
- assert.equal(ctx.nbcLongPanel(rows,.8,'80',now).includes('data-ct-long="60"'),false);
+ assert.equal(best.legs.length,3);assert.equal(new Set(best.legs.map(c=>c.fixture.id)).size,best.legs.length);
+ assert.equal(ctx.nbcLongMix(best.legs).split(' · ').reduce((n,s)=>n+Number(s.split(' × ')[0]),0),3);
 });
 test('Tasiemka 100+ improves individual hit rates while preserving attainable target and strict minimum',()=>{
  const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
@@ -210,7 +206,16 @@ test('Tasiemka 100+ improves individual hit rates while preserving attainable ta
 test('unreachable target never keeps a minimum-hit line when that game has a higher rung',()=>{
  const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
  const rows=[make('a',2.67,6),make('a',2.1,7),make('a',1.8,8),make('a',1.4,10),make('b',3.3,6),make('b',2.5,7),make('b',2,8),make('b',1.6,9),make('c',2.47,6),make('c',2.1,7),make('c',1.6,8),make('d',1.3,6)];
- const b=ctx.nbcLongChoice(rows,now,.6,'auto');assert.equal(b.reached,false);
+ const b=ctx.nbcBuildPreferred(rows,100,now,.6);assert.equal(b.reached,false);
  assert.equal(b.legs.length,4);assert.ok(b.legs.filter(c=>c.fixture.id!=='d').every(c=>c.hits>=7));assert.equal(b.legs.find(c=>c.fixture.id==='d').hits,6);
  assert.ok(b.legs.some(c=>c.hits>=8));assert.ok(b.maxOdds>b.odds);
+});
+
+test('one long coupon keeps every eligible game even if a subset already reaches 100',()=>{
+ const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',10,9),make('a',12,6),make('b',10,8),make('c',2,7),make('d',1.3,6),make('e',99,5)];
+ const res=ctx.nbcBuildPreferred(rows,100,now,.6);
+ assert.equal(res.reached,true);assert.ok(res.odds>=100);assert.equal(res.legs.length,4);
+ assert.deepEqual(Array.from(res.legs,c=>c.fixture.id).sort(),['a','b','c','d']);
+ assert.equal(ctx.nbcLongMix(res.legs),'1 × 90% · 1 × 80% · 1 × 70% · 1 × 60%');
 });
