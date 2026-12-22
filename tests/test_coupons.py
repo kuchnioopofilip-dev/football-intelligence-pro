@@ -1,0 +1,72 @@
+"""Provider adapter tests (offline fixtures, no public API calls)."""
+import unittest
+from unittest.mock import patch
+from datetime import datetime, timezone, date
+import nba_coupons as nba
+import superbet_public as fb
+
+NOW=1_800_000_000
+KICK=NOW+3600
+DAY=date(2027,1,15)
+
+def event(sport,home,away,category,tournament,state=None,kick=KICK):
+    return {'event_id':123,'fixture':{'sport_id':sport,'utc_date':datetime.fromtimestamp(kick,timezone.utc).isoformat(),
+       'unix_date_millis':kick*1000,'category_id':category,'tournament_id':tournament,
+       'event_name':home+' · '+away,'offer_state_status':state or {'1':1,'2':0}},'markets':[]}
+
+class CouponPrematchTests(unittest.TestCase):
+    def test_nba_prematch_catalogue_only(self):
+        with patch.object(nba.sb,'request',return_value=({'events':[]},NOW)) as request:
+            nba.catalogue(DAY)
+            self.assertEqual(request.call_args.args[1]['index'],'active-prematch')
+    def test_nba_reject_started_game_and_live_feed(self):
+        f={'home':'LA Lakers','away':'Boston Celtics','kickoff':KICK,'finished':False,'state':'pre'}
+        row=event(4,'LA Lakers','Boston Celtics',1,2)
+        struct=({}, {'2':'usa nba'})
+        self.assertIs(nba.match_fixture(f,[row],struct,now=NOW),row)
+        self.assertIsNone(nba.match_fixture({**f,'kickoff':NOW},[row],struct,now=NOW))
+        self.assertIsNone(nba.match_fixture({**f,'state':'in'},[row],struct,now=NOW))
+        self.assertIsNone(nba.match_fixture(f,[event(4,'LA Lakers','Boston Celtics',1,2,{'1':0,'2':1})],struct,now=NOW))
+        with patch.object(nba.time,'time',return_value=NOW),patch.object(nba.sb,'structure') as structure:
+            self.assertFalse(nba.quotes({**f,'kickoff':NOW},DAY)['matched'])
+            structure.assert_not_called()
+    def test_nba_actual_milestone_and_under_formats(self):
+        def quote(name,sp,status=1):
+            return {'status':status,'display':True,'price':1.9,'metadata':{'name':name,'offer_state_id':1,'specifiers':sp}}
+        row={'markets':[
+            {'id':235311,'name':'Punkty zawodnika (z dogrywką)','odds':[
+                quote('Player, Test 5+',{'milestone':'5','player':'Player, Test'}),
+                quote('Different, Name 7+',{'milestone':'7','player':'Player, Test'}),
+                quote('Player, Test 8+',{'milestone':'9','player':'Player, Test'}),
+                quote('Player, Test 10+',{'milestone':'10','player':'Player, Test'},2)]},
+            {'id':235312,'name':'Zawodnik - liczba punktów (z dogrywką)','odds':[
+                quote('Player, Test - poniżej 21.5',{'player':'Player, Test','total':'21.5'}),
+                quote('Player, Test - powyżej 21.5',{'player':'Player, Test','total':'21.5'})]}
+        ]}
+        quotes=nba.parse_prices(row)
+        self.assertEqual([(q['direction'],q['threshold']) for q in quotes],[('over',5),('under',21),('over',22)])
+    def test_nba_quote_reports_verified_bookmaker_kickoff(self):
+        f={'home':'LA Lakers','away':'Boston Celtics','kickoff':KICK,'finished':False,'state':'pre'}
+        row=event(4,'LA Lakers','Boston Celtics',1,2)
+        with patch.object(nba.time,'time',return_value=NOW),patch.object(nba.sb,'structure',return_value=({}, {'2':'usa nba'})),patch.object(nba,'catalogue',return_value=[row]),patch.object(nba.sb,'request',return_value=({'events':[row]},NOW)):
+            result=nba.quotes(f,DAY)
+            self.assertTrue(result['matched'])
+            self.assertEqual(result['offerKickoff'],KICK)
+            self.assertFalse(result['live'])
+    def test_football_prematch_only_and_exact_quote_metadata(self):
+        f={'home':'Arsenal','away':'Chelsea','kickoff':KICK,'finished':False,'status':'STATUS_SCHEDULED'}
+        row=event(5,'Arsenal','Chelsea',1,2)
+        struct=({'1':'anglia'},{'2':'anglia premier league'})
+        self.assertIs(fb.match_fixture(f,[row],'eng.1',struct,now=NOW),row)
+        self.assertIsNone(fb.match_fixture({**f,'status':'STATUS_IN_PROGRESS'},[row],'eng.1',struct,now=NOW))
+        self.assertIsNone(fb.match_fixture({**f,'kickoff':NOW},[row],'eng.1',struct,now=NOW))
+        q={'status':1,'display':True,'price':1.85,'metadata':{'name':'Powyżej 2.5','offer_state_id':1,'specifiers':{'total':2.5}}}
+        row['markets']=[{'id':200734,'name':'Liczba goli','odds':[q,{**q,'price':5,'metadata':{**q['metadata'],'offer_state_id':2}}]}]
+        self.assertEqual(len(fb.parse_prices(row)),1)
+        self.assertEqual(fb.parse_prices(row)[0]['selection'],'Powyżej 2.5')
+        with patch.object(fb.time,'time',return_value=NOW),patch.object(fb,'structure',return_value=struct),patch.object(fb,'catalogue',return_value=[row]),patch.object(fb,'request',return_value=({'events':[row]},NOW)):
+            result=fb.quotes(f,DAY,'eng.1')
+            self.assertEqual(result['offerKickoff'],KICK)
+            self.assertEqual(result['quotes'][0]['price'],1.85)
+
+if __name__=='__main__':unittest.main()

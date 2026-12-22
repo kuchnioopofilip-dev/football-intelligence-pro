@@ -1,0 +1,71 @@
+/* Run with node --test tests/coupons.test.js. No network or provider account needed. */
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const ctx=vm.createContext({$:()=>null,sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
+for(const f of ['nba_coupons.js','football_coupons.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
+const now=Date.now(),kickoff=Math.floor(now/1000)+3600;
+const date=new Date(now).toISOString();
+const nbaFixture={id:'1',homeId:'h',awayId:'a',home:'Home',away:'Away',kickoff,state:'pre',statusName:'STATUS_SCHEDULED',finished:false};
+const fbFixture={id:'2',leagueId:'eng.1',homeId:'h',awayId:'a',home:'Home',away:'Away',kickoff,status:'STATUS_SCHEDULED',finished:false};
+const offer=(quotes,extra={})=>({matched:true,live:false,offerKickoff:kickoff,fetchedAt:date,quotes,...extra});
+const nbaRow=(PTS,REB)=>({stats:{PTS,REB}});
+const nbaData={fixture:nbaFixture,teams:[{id:'h',name:'Home',rosterAvailable:true,players:[{id:'p',name:'Player',inRoster:true,history:[nbaRow(20,7),nbaRow(10,4),nbaRow(20,7),nbaRow(0,0),nbaRow(20,7)]}]}]};
+const nbaQuote=(stat,threshold)=>({stat,threshold,player:'Player',teamSide:'1',price:2,market:'Test '+stat,marketId:stat,selection:'Test'});
+const fbRow=(own,opp)=>({own,opp});
+const homeRows=Array.from({length:5},(_,i)=>fbRow({Goals:i<4?2:0,'Goals 1H':1,'Goals 2H':1,'Corner Kicks':6,'Total Shots':10},{Goals:1,'Goals 1H':0,'Goals 2H':1,'Corner Kicks':4,'Total Shots':8}));
+const awayRows=Array.from({length:5},()=>fbRow({Goals:1,'Goals 1H':0,'Goals 2H':1,'Corner Kicks':4,'Total Shots':8},{Goals:2,'Goals 1H':1,'Goals 2H':1,'Corner Kicks':6,'Total Shots':10}));
+const playerHistory=Array.from({length:5},(_,i)=>({stats:{goals:i<4?1:0,shots:3}}));
+const fbData={fixture:fbFixture,historyH:homeRows,historyA:awayRows,players:{teams:[{id:'h',name:'Home',rosterAvailable:true,players:[{id:'1',name:'Player',inSquad:true,history:playerHistory}]}]}};
+const fbQuote=(market,side,line=null,extra={})=>({market,side,line,price:2,...extra});
+test('NBA future-only, actual hit rate and stat classification',()=>{
+ const rows=ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20),{...nbaQuote('REB',7),player:'Player'}]),5,.6,now).verified;
+ assert.equal(rows.length,2);
+ assert.equal(rows[0].hits,3);
+ assert.equal(rows[1].stat,'REB');
+ assert.equal(ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20)]),5,.61,now).verified.length,0);
+ assert.equal(ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20)]),10,.5,now).verified.length,0);
+ assert.equal(ctx.nbcCollect({...nbaData,fixture:{...nbaFixture,kickoff:now/1000-1}},offer([nbaQuote('PTS',20)]),5,.5,now).verified.length,0);
+ assert.equal(ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20)],{live:true}),5,.5,now).verified.length,0);
+ assert.equal(ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20)],{offerKickoff:now/1000-1}),5,.5,now).verified.length,0);
+ assert.equal(ctx.nbcFresh(rows[0],now+3601000),false);
+});
+test('NBA accepts exact reversed provider names and handles under lines',()=>{
+ const named={...nbaData,teams:[{...nbaData.teams[0],players:[{...nbaData.teams[0].players[0],name:'Test Player'}]}]};
+ const q={...nbaQuote('PTS',20),player:'Player, Test',direction:'under',line:20.5};
+ const rows=ctx.nbcCollect(named,offer([q]),5,1,now).verified;
+ assert.equal(rows.length,1);assert.equal(rows[0].hits,5);
+ assert.equal(rows[0].direction,'under');
+});
+test('football team markets verify the chosen threshold on both historical samples',()=>{
+ const qs=[fbQuote('goals','over',2.5),fbQuote('corners','over',9.5),fbQuote('shots','under',18.5),fbQuote('1x2','1'),fbQuote('btts','Tak')];
+ const rows=ctx.fcCollect(fbData,offer(qs),5,.8,now);
+ assert.equal(rows.length,5);
+ assert.equal(rows.find(c=>c.market==='goals').samples[0].hits,4);
+ assert.equal(rows.find(c=>c.market==='goals').samples[1].hits,5);
+ assert.equal(rows.find(c=>c.market==='1x2').samples[1].hits,5);
+ assert.equal(ctx.fcCategory('corners1'),'corners');
+ assert.equal(ctx.fcCollect(fbData,offer([qs[0]]),5,.81,now).length,0);
+ assert.equal(ctx.fcCollect(fbData,offer([qs[0]]),10,.5,now).length,0);
+ const missing={...fbData,historyH:[...homeRows.slice(0,4),{own:{},opp:{Goals:1}},homeRows[0]]};
+ assert.equal(ctx.fcCollect(missing,offer([qs[0]]),5,.5,now).length,0);
+});
+test('football player matching and missing or stale odds',()=>{
+ const q=fbQuote('player:goals','over',.5,{player:'Player',teamSide:'1'});
+ assert.equal(ctx.fcCollect(fbData,offer([q]),5,.8,now).length,1);
+ assert.equal(ctx.fcCollect(fbData,offer([{...q,teamSide:'2'}]),5,.5,now).length,0);
+ assert.equal(ctx.fcCollect(fbData,offer([q,q]),5,.5,now).length,0);
+ assert.equal(ctx.fcCollect(fbData,offer([q],{fetchedAt:new Date(now-181000).toISOString()}),5,.5,now).length,0);
+ assert.equal(ctx.fcCollect(fbData,offer([q],{live:true}),5,.5,now).length,0);
+ assert.equal(ctx.fcCollect({...fbData,fixture:{...fbFixture,status:'STATUS_IN_PROGRESS'}},offer([q]),5,.5,now).length,0);
+ assert.equal(ctx.fcCollect(fbData,offer([q],{offerKickoff:now/1000-1}),5,.5,now).length,0);
+});
+test('shared builder never selects a started match or multiplies prices from one match',()=>{
+ const base=ctx.fcCollect(fbData,offer([fbQuote('goals','over',2.5),fbQuote('corners','over',9.5)]),5,.8,now);
+ const started={...base[0],fixture:{...fbFixture,id:'3',kickoff:now/1000-1},odds:100};
+ const result=ctx.nbcBuild([...base,started],100,now);
+ assert.equal(result.legs.length,1);
+ assert.equal(result.odds,2);
+ assert.equal(result.reached,false);
+});

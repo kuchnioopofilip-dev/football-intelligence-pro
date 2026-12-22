@@ -137,6 +137,11 @@ def sides(r):
     names=str(f.get("event_name") or "").split("·")
     return tuple(names) if len(names)==2 else ("","")
 
+def upcoming(f,now=None):
+    now=time.time() if now is None else now
+    kick=f.get("kickoff")
+    return type(kick) in (int,float) and math.isfinite(kick) and kick>now and not f.get("finished") and (f.get("status") or "") in ("STATUS_SCHEDULED","STATUS_PRE_GAME","STATUS_DELAYED","")
+
 def match_fixture(f,rows,league,struct,now=None):
     now=time.time() if now is None else now
     if league not in LEAGUES:return None
@@ -144,7 +149,7 @@ def match_fixture(f,rows,league,struct,now=None):
     cats,tours=struct
     h,a=canonical(f.get("home")),canonical(f.get("away"))
     kick=f.get("kickoff")
-    if not h or not a or h==a or not isinstance(kick,(int,float)) or not math.isfinite(kick) or kick<=now:return None
+    if not h or not a or h==a or not upcoming(f,now):return None
     matches=[]
     for r in rows:
         if not isinstance(r,dict) or not isinstance(r.get("fixture"),dict):continue
@@ -156,7 +161,8 @@ def match_fixture(f,rows,league,struct,now=None):
         if cats.get(str(v.get("category_id")))!=cat or tours.get(str(v.get("tournament_id"))) not in tournaments:continue
         if tuple(map(canonical,sides(r)))!=(h,a):continue
         if not isinstance(r.get("event_id"),int) or r["event_id"]<=0:continue
-        if (v.get("offer_state_status") or {}).get("1")!=1:continue
+        state=v.get("offer_state_status") or {}
+        if state.get("1")!=1 or state.get("2")==1:continue
         matches.append(r)
     return matches[0] if len(matches)==1 else None
 
@@ -216,14 +222,14 @@ def parse_prices(r):
             elif kind=="score":
                 if re.fullmatch(r"[0-9]{1,2}:[0-9]{1,2}",name):side=name
             if side is None:continue
-            result.append({"market":key,"line":line,"side":side,"player":player,"teamSide":team_side,"price":price})
+            result.append({"market":key,"line":line,"side":side,"player":player,"teamSide":team_side,"price":price,"marketName":str(market.get("name") or ""),"selection":name})
     def semantic(q):return (q["market"],q["line"],q["side"],norm(q["player"]),q["teamSide"])
     counts=Counter(map(semantic,result))
     return [q for q in result if counts[semantic(q)]==1]
 
 def quotes(f,day,league):
     def missing(reason):return {"matched":False,"reason":reason,"quotes":[],"provider":PROVIDER}
-    if f.get("finished") or f.get("kickoff",0)<=time.time():return missing("Mecz rozpoczęty lub zakończony.")
+    if not upcoming(f):return missing("Mecz rozpoczęty, zakończony lub niedostępny przed meczem.")
     struct=structure()
     ext=match_fixture(f,catalogue(day),league,struct)
     if not ext:return missing("Brak jednoznacznego dopasowania meczu w Superbet PL.")
@@ -236,4 +242,6 @@ def quotes(f,day,league):
     prices=parse_prices(match)
     return {"matched":True,"reason":"" if prices else "Brak aktywnych, zgodnych rynków Superbet PL.",
             "quotes":prices,"fetchedAt":datetime.fromtimestamp(at,timezone.utc).isoformat(),
+            "offerKickoff":timestamp(match["fixture"]["utc_date"]),"live":False,
             "provider":PROVIDER,"bookmaker":"Superbet PL"}
+

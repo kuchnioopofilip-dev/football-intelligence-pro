@@ -96,7 +96,7 @@ def event(e,season_default=None):
           'away':a['team'].get('displayName') or a['team'].get('name') or aid,
           'finished':done,'score':scores if done else None,'quarters':q if len(q)==2 else None,
           'season':integer(season.get('year')),'seasonType':str(typ) if typ is not None else None,
-          'status':str(st.get('description') or st.get('name') or ''),'neutral':c.get('neutralSite') is True}
+          'status':str(st.get('description') or st.get('name') or ''),'statusName':str(st.get('name') or ''),'state':str(st.get('state') or ''),'neutral':c.get('neutralSite') is True}
     except (KeyError,IndexError,ValueError,TypeError,AttributeError): return None
 
 def fixtures(day):
@@ -270,3 +270,4 @@ def probe():
                 t,p=summary_stats(fetch('summary',event=h[0]['id']))
                 print('NBA boxscore test: teams='+str(len(t))+' players='+str(sum(len(v) for v in p.values())),flush=True)
     except Exception as e: print('NBA smoke test: '+str(e),flush=True)
+

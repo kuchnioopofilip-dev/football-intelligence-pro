@@ -9,31 +9,40 @@ def team(s):
     k=sb.norm(s)
     return ALIASES.get(k,k)
 
-def catalogue(day, live=False):
+def upcoming(f, now=None):
+    """Fail closed: future, non-final, non-live NBA fixture."""
+    now=time.time() if now is None else now
+    kick=f.get('kickoff')
+    state=str(f.get('state') or '').lower()
+    status=str(f.get('statusName') or f.get('status') or '').lower()
+    return type(kick) in (int,float) and math.isfinite(kick) and kick>now and not f.get('finished') and (not state or state=='pre') and not re.search(r'live|in.progress|postpon|cancel|suspend|final|complete|end|halftime',status)
+
+def catalogue(day):
     start=datetime.combine(day,datetime.min.time(),sb.WARSAW)
     fmt=lambda dt:dt.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
-    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=1)),'index':'active-live' if live else 'active-prematch','sports':'4','includeOnly':'fixture'},8 if live else 90)
+    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=1)),'index':'active-prematch','sports':'4','includeOnly':'fixture'},90)
     rows=data.get('events')
     if not isinstance(rows,list):raise sb.OddsError('Superbet NBA: brak terminarza.')
     return rows
 
-def match_fixture(f,rows,struct,now=None,live=False):
+def match_fixture(f,rows,struct,now=None):
     now=time.time() if now is None else now
     cats,tours=struct
     h,a=team(f.get('home')),team(f.get('away'))
     kick=f.get('kickoff')
-    if not h or not a or h==a or not isinstance(kick,(int,float)) or (not live and kick<=now) or (live and kick>now):return None
+    if not h or not a or h==a or not upcoming(f,now):return None
     matches=[]
     for r in rows:
         if not isinstance(r,dict) or not isinstance(r.get('fixture'),dict):continue
         v=r['fixture'];start=sb.timestamp(v.get('utc_date'))
-        if str(v.get('sport_id'))!='4' or start is None or (not live and start<=now) or abs(start-kick)>600:continue
+        if str(v.get('sport_id'))!='4' or start is None or start<=now or abs(start-kick)>600:continue
         ms=v.get('unix_date_millis')
         if not isinstance(ms,(int,float)) or abs(ms/1000-start)>1:continue
         if tours.get(str(v.get('tournament_id'))) not in ('usa nba','usa nba cup'):continue
         if tuple(map(team,sb.sides(r)))!=(h,a):continue
         if type(r.get('event_id')) is not int or r['event_id']<=0:continue
-        if (v.get('offer_state_status') or {}).get('2' if live else '1')!=1:continue
+        state=v.get('offer_state_status') or {}
+        if state.get('1')!=1 or state.get('2')==1:continue
         matches.append(r)
     return matches[0] if len(matches)==1 else None
 
@@ -119,54 +128,58 @@ def parse_prices(row,state=1):
             # Explicit player name from specifier; selection must agree.
             player=sp.get('player_name') or sp.get('player') or (sp.get('player_id') if not str(sp.get('player_id') or '').isdigit() else None)
             if not isinstance(player,str) or not sb.norm(player) or len(player)>100:continue
-            if not set(sp).issubset({'player_name','player_id','player','total'}):continue
+            if not set(sp).issubset({'player_name','player_id','player','total','milestone'}):continue
+            if 'player_name' in sp and 'player' in sp and sb.norm(sp['player_name'])!=sb.norm(sp['player']):continue
             name=str(meta.get('name') or '').strip()
             pnorm=sb.norm(player)
             side=str((meta.get('extra') or {}).get('team') or '')
             if side not in ('1','2'):side=None
+            line=None;milestone=None;direction='over'
+            if 'total' in sp:
+                try:line=float(str(sp['total']).replace(',','.'))
+                except (TypeError,ValueError):continue
+                if not math.isfinite(line) or line<.5 or line>100:continue
+            if 'milestone' in sp:
+                val=str(sp['milestone'])
+                if not re.fullmatch(r'[0-9]{1,3}',val) or not 1<=int(val)<=100:continue
+                milestone=int(val)
+            # Superbet emits both “Last, First 5+” with a milestone specifier
+            # and “Last, First - powyżej/poniżej 21.5” with a total.
+            plus=re.fullmatch(r'(?:(.+?)(?:\s*[-–—]\s*|\s+))?(\d+)\s*\+',name)
+            selection=re.fullmatch(r'(?:(.+?)\s*[-–—]\s*)?(powyżej|powyzej|over|poniżej|ponizej|under)\s+(\d+(?:[.,]\d+)?)',name,re.I)
             if threshold is None:
-                line=None
-                if 'total' in sp:
-                    try:line=float(str(sp.get('total')).replace(',','.'))
-                    except (TypeError,ValueError):continue
-                    if not math.isfinite(line) or line<.5 or line>100:continue
-                m=re.fullmatch(r'(.+?)\s*[-–—]\s*(?:powyżej|powyzej|over)\s+(\d+(?:[.,]\d+)?)',name,re.I)
-                mshort=re.fullmatch(r'(?:powyżej|powyzej|over)\s+(\d+(?:[.,]\d+)?)',name,re.I)
-                plus=re.fullmatch(r'(?:(.+?)\s*[-–—]\s*)?(\d+)\s*\+',name)
-                if m and sb.norm(m[1])==pnorm and line is not None and float(m[2].replace(',','.'))==line and line%1==.5:
-                    n=int(line+.5)
-                elif mshort and line is not None and float(mshort[1].replace(',','.'))==line and line%1==.5:
-                    n=int(line+.5)
-                elif plus and (plus[1] is None or sb.norm(plus[1])==pnorm) and (line is None or line in (int(plus[2]),int(plus[2])-.5)) and 1<=int(plus[2])<=100:
+                if selection and (selection[1] is None or sb.norm(selection[1])==pnorm) and milestone is None and line is not None and float(selection[3].replace(',','.'))==line and line%1==.5:
+                    direction='under' if sb.norm(selection[2]) in ('ponizej','under') else 'over'
+                    n=int(line) if direction=='under' else int(line+.5)
+                elif plus and (plus[1] is None or sb.norm(plus[1])==pnorm):
                     n=int(plus[2])
+                    if not 1<=n<=100 or milestone not in (None,n) or line not in (None,n,n-.5):continue
+                    # A milestone is an inclusive >= threshold, not a decimal line.
+                    line=None
                 else:continue
             else:
                 n=threshold
-                # Yes-only milestone markets: bare name or explicit name + milestone.
-                if 'total' in sp:
-                    try:v=float(str(sp['total']).replace(',','.'))
-                    except (TypeError,ValueError):continue
-                    if v not in (n,n-.5):continue
+                if milestone not in (None,n) or line not in (None,n,n-.5):continue
                 if sb.norm(name)!=pnorm:
-                    m=re.fullmatch(r'(.+?)\s*[-–—]\s*(?:tak|yes|'+str(n)+r'\s*\+)',name,re.I)
-                    if not m or sb.norm(m[1])!=pnorm:continue
-            out.append({'stat':key,'threshold':n,'player':player,'teamSide':side,'price':price,'market':str(market.get('name')),'marketId':str(market.get('id') or ''),'selection':name})
-    counts=Counter((q['stat'],q['threshold'],sb.norm(q['player']),q['teamSide'],q['marketId'],q['market'],q['selection']) for q in out)
-    return [q for q in out if counts[q['stat'],q['threshold'],sb.norm(q['player']),q['teamSide'],q['marketId'],q['market'],q['selection']]==1]
+                    explicit=re.fullmatch(r'(.+?)\s*[-–—]\s*(?:tak|yes)',name,re.I)
+                    if not ((explicit and sb.norm(explicit[1])==pnorm) or (plus and int(plus[2])==n and (plus[1] is None or sb.norm(plus[1])==pnorm))):continue
+                line=None
+            out.append({'stat':key,'threshold':n,'direction':direction,'line':line,'player':player,'teamSide':side,'price':price,'market':str(market.get('name')),'marketId':str(market.get('id') or ''),'selection':name})
+    counts=Counter((q['stat'],q['threshold'],q['direction'],sb.norm(q['player']),q['teamSide'],q['marketId'],q['market'],q['selection']) for q in out)
+    return [q for q in out if counts[q['stat'],q['threshold'],q['direction'],sb.norm(q['player']),q['teamSide'],q['marketId'],q['market'],q['selection']]==1]
 
 def quotes(f,day,diagnostic=False):
     def missing(reason):return {'matched':False,'reason':reason,'quotes':[],'markets':[],'offerCount':0,'provider':sb.PROVIDER}
-    if f.get('finished'):return missing('Mecz zakończony.')
-    live=f.get('kickoff',0)<=time.time()
-    struct=sb.structure(); ext=match_fixture(f,catalogue(day,live),struct,live=live)
-    if not ext:return missing('Brak aktywnej oferty LIVE Superbet.' if live else 'Brak jednoznacznego meczu w ofercie Superbet NBA.')
-    data,at=sb.request('v3/pl-PL/events',{'events':str(ext['event_id']),'includeOnly':'fixture,markets'},5 if live else 90)
+    if not upcoming(f):return missing('Mecz rozpoczęty, zakończony lub niedostępny przed meczem.')
+    struct=sb.structure(); ext=match_fixture(f,catalogue(day),struct)
+    if not ext:return missing('Brak jednoznacznego meczu w ofercie przedmeczowej Superbet NBA.')
+    data,at=sb.request('v3/pl-PL/events',{'events':str(ext['event_id']),'includeOnly':'fixture,markets'},90)
     rows=data.get('events')
     if not isinstance(rows,list):raise sb.OddsError('Superbet NBA: brak prawidłowych kursów.')
-    match=match_fixture(f,rows,struct,live=live)
+    match=match_fixture(f,rows,struct)
     if not match or match['event_id']!=ext['event_id']:return missing('Odświeżona oferta nie potwierdziła meczu.')
-    prices=parse_prices(match,2 if live else 1)
-    groups=all_prices(match,2 if live else 1)
+    prices=parse_prices(match,1)
+    groups=all_prices(match,1)
     total=sum(len(m['odds']) for m in groups)
     if diagnostic:
         names=[(m.get('id'),str(m.get('name',''))[:100]) for m in match.get('markets') or [] if isinstance(m,dict) and re.search(r'zawodnik|gracz|punkt|zbi[oó]r|asyst',str(m.get('name','')),re.I)]
@@ -181,7 +194,7 @@ def quotes(f,day,diagnostic=False):
                     if len(samples)>=8:break
             print('NBA Superbet format sample: '+str(samples),flush=True)
     return {'matched':True,'reason':'' if prices else 'Brak rozpoznanych aktywnych rynków zawodników.','quotes':prices,'markets':groups,'offerCount':total,
-            'provider':sb.PROVIDER,'live':live,'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),
+            'provider':sb.PROVIDER,'live':False,'offerKickoff':sb.timestamp(match['fixture']['utc_date']),'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),
             'marketCount':len(match.get('markets') or [])}
 
 
@@ -197,3 +210,4 @@ def probe():
                 return
         print('NBA Superbet smoke test: no upcoming game in two dates',flush=True)
     except Exception as e:print('NBA Superbet smoke test: '+str(e),flush=True)
+
