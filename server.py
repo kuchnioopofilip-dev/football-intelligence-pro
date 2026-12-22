@@ -16,6 +16,9 @@ import journal_results
 import nba_coupons
 import app_auth
 
+# Public mode is the owner's requested default. Login can be restored
+# by setting APP_REQUIRE_LOGIN=1 without changing the existing password.
+REQUIRE_LOGIN=os.environ.get('APP_REQUIRE_LOGIN','0').strip().lower() in ('1','true','yes','on')
 PASSWORD=os.environ.get('APP_PASSWORD','')
 AUTH=app_auth.AuthStore()
 WARSAW=ZoneInfo('Europe/Warsaw')
@@ -1253,6 +1256,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlparse(self.path).path!='/login':
             return self.send(404,'{"error":"Nie znaleziono"}')
+        if not REQUIRE_LOGIN:
+            self.close_connection=True
+            return self.send(303,'','text/plain',headers={'Location':'/'})
         if not PASSWORD:
             return self.send(503,'Ustaw APP_PASSWORD w Render.','text/plain')
         # Reject cross-site form submission. Older WebViews may omit
@@ -1310,19 +1316,15 @@ class Handler(BaseHTTPRequestHandler):
         if p.path in assets:
             return self.send(200,Path(__file__).with_name(p.path[1:]).read_bytes(),assets[p.path])
 
-        if not PASSWORD:
-            return self.send(
-                503,
-                'Ustaw APP_PASSWORD w Render.',
-                'text/plain'
-            )
-
-        if not self.authorized():
-            if p.path.startswith('/api/'):
-                return self.send(401,json.dumps({'error':'Zaloguj się ponownie.'},ensure_ascii=False))
-            if p.path in ('/','/login'):
-                return self.login_page()
-            return self.send(404,'{"error":"Nie znaleziono"}')
+        if REQUIRE_LOGIN:
+            if not PASSWORD:
+                return self.send(503,'Ustaw APP_PASSWORD w Render.','text/plain')
+            if not self.authorized():
+                if p.path.startswith('/api/'):
+                    return self.send(401,json.dumps({'error':'Zaloguj się ponownie.'},ensure_ascii=False))
+                if p.path in ('/','/login'):
+                    return self.login_page()
+                return self.send(404,'{"error":"Nie znaleziono"}')
 
         if p.path=='/login':
             return self.send(303,'','text/plain',headers={'Location':'/'})

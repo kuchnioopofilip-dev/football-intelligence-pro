@@ -13,14 +13,15 @@ class TestAppAuthentication(unittest.TestCase):
         self.password='local-test-password-only'
         self.patch1=patch.object(server,'PASSWORD',self.password)
         self.patch2=patch.object(server,'AUTH',app_auth.AuthStore())
-        self.patch1.start();self.patch2.start()
+        self.patch3=patch.object(server,'REQUIRE_LOGIN',True)
+        self.patch1.start();self.patch2.start();self.patch3.start()
         self.httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
         self.thread=threading.Thread(target=self.httpd.serve_forever,daemon=True)
         self.thread.start()
 
     def tearDown(self):
         self.httpd.shutdown();self.httpd.server_close();self.thread.join()
-        self.patch2.stop();self.patch1.stop()
+        self.patch3.stop();self.patch2.stop();self.patch1.stop()
 
     def request(self,method,path,body=None,headers=None):
         c=http.client.HTTPConnection('127.0.0.1',self.httpd.server_port,timeout=4)
@@ -64,6 +65,23 @@ class TestAppAuthentication(unittest.TestCase):
         self.assertEqual(self.request('GET','/health')[0],200)
         self.assertEqual(self.request('GET','/manifest.webmanifest')[0],200)
         self.assertEqual(self.request('GET','/service-worker.js')[0],200)
+
+    def test_public_mode_without_credentials(self):
+        with patch.object(server,'REQUIRE_LOGIN',False):
+            status,headers,body=self.request('GET','/')
+            self.assertEqual(status,200)
+            self.assertIn('couponTracker',body)
+            self.assertNotIn('name="password"',body)
+            self.assertNotIn(self.password,body)
+            self.assertEqual(self.request('GET','/api/superbet/status')[0],200)
+            self.assertEqual(self.request('GET','/login')[0],303)
+            status,headers,_=self.login()
+            self.assertEqual(status,303)
+            self.assertNotIn('Set-Cookie',headers)
+            self.assertEqual(self.request('POST','/api/journal/result')[0],404)
+        with patch.object(server,'REQUIRE_LOGIN',False),patch.object(server,'PASSWORD',''):
+            self.assertEqual(self.request('GET','/')[0],200)
+            self.assertEqual(self.request('GET','/api/superbet/status')[0],200)
 
     def test_attempt_limit(self):
         for _ in range(app_auth.ATTEMPT_LIMIT):
