@@ -170,6 +170,12 @@ def summary_stats(d):
                 if all(isinstance(st.get(k),(int,float)) and st[k]>=0 for k in parts): st[key]=sum(st[k] for k in parts)
             for key,made,attempts in [('FGP','FGMade','FGAttempted'),('3PP','3PTMade','3PTAttempted'),('FTP','FTMade','FTAttempted')]:
                 if all(isinstance(st.get(k),(int,float)) for k in (made,attempts)) and 0<=st[made]<=st[attempts] and st[attempts]>0: st[key]=100*st[made]/st[attempts]
+            # ESPN FG includes threes; derive 2PT only when all component counts agree.
+            fields=('FGMade','FGAttempted','3PTMade','3PTAttempted')
+            if all(type(st.get(k)) in (int,float) and st[k]>=0 and float(st[k]).is_integer() for k in fields):
+                made=st['FGMade']-st['3PTMade'];attempted=st['FGAttempted']-st['3PTAttempted']
+                if 0<=st['3PTMade']<=st['3PTAttempted'] and 0<=made<=attempted:
+                    st['2PTMade']=int(made);st['2PTAttempted']=int(attempted)
             keys=('PTS','REB','AST','STL','BLK')
             if all(isinstance(st.get(k),(int,float)) and st[k]>=0 for k in keys):
                 n=sum(st[k]>=10 for k in keys)

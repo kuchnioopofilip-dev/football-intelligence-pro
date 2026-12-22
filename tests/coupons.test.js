@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const ctx=vm.createContext({$:()=>null,sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
+const ctx=vm.createContext({$:()=>null,archiveDateShift:(day,offset)=>{const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)},sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
 for(const f of ['coupon_tools.js','nba_coupons.js','football_coupons.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
 const now=Date.now(),kickoff=Math.floor(now/1000)+3600;
 const date=new Date(now).toISOString();
@@ -158,4 +158,29 @@ test('every threshold stays available after selecting a different minimum',()=>{
   assert.deepEqual(buttons.filter(b=>b[1]==='true'),[[Math.round(selected*100),'true']]);
   assert.ok(panel.includes('data-ct-hit="60"'));
  }
+});
+
+test('multi-day selection deduplicates future fixtures and preserves their real date',()=>{
+ assert.deepEqual(Array.from(ctx.nbcDateRange('2026-12-23',3,'2026-12-22')),['2026-12-23','2026-12-24','2026-12-25']);
+ assert.deepEqual(Array.from(ctx.nbcDateRange('2026-12-28',7,'2026-12-22')),['2026-12-28','2026-12-29']);
+ assert.equal(ctx.nbcDateRange('2026-12-21',3,'2026-12-22').length,0);
+ const a={...nbaFixture,date:'2026-12-23'},b={...nbaFixture,id:'2',date:'2026-12-24',kickoff:kickoff+86400};
+ const c={...a,id:'3',kickoff:now/1000-1};
+ const rows=ctx.nbcUniqueFixtures([{date:a.date,matches:[a,a,c,b]},{date:b.date,matches:[b]}],now);
+ assert.deepEqual(Array.from(rows,r=>r.id),['1','2']);
+});
+test('maximum course includes all distinct games in expanded interval and strictly excludes stale quotes',()=>{
+ const make=(id,odds,hits=7)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',3),make('a',2),make('b',3),make('c',3),make('d',3),make('e',3),{...make('expired',99),fetchedAt:new Date(now-181000).toISOString()}];
+ const max=ctx.nbcMaxStats(rows,now);
+ assert.equal(max.matches,5);assert.equal(max.single,3);assert.equal(max.max,243);
+ const b=ctx.nbcBuildPreferred(rows,100,now,.7);assert.ok(b.odds>=100);assert.equal(new Set(b.legs.map(c=>c.fixture.id)).size,b.legs.length);
+ assert.equal(ctx.nbcBuildPreferred(rows,100,now,.8),null);
+});
+test('new NBA markets use actual observed complete-game stats and binary milestones',()=>{
+ const stats={FTMade:3,FTAttempted:4,'2PTMade':5,'2PTAttempted':7,DD:1,TD:0};
+ const data={...nbaData,teams:[{...nbaData.teams[0],players:[{...nbaData.teams[0].players[0],history:Array.from({length:5},()=>({stats}))}]}]};
+ const qs=[nbaQuote('FTMade',3),nbaQuote('FTAttempted',4),nbaQuote('2PTMade',5),nbaQuote('2PTAttempted',7),nbaQuote('DD',1),{...nbaQuote('TD',0),direction:'under'}];
+ const rows=ctx.nbcCollect(data,offer(qs),5,1,now).verified;
+ assert.equal(rows.length,6);assert.ok(rows.every(r=>r.hits===5));assert.equal(ctx.nbcLegName(rows.at(-1)),'triple-double — nie');
 });

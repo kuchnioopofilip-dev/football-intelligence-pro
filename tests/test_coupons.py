@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 from datetime import datetime, timezone, date
 import nba_coupons as nba
+import nba as espn
 import superbet_public as fb
 
 NOW=1_800_000_000
@@ -45,6 +46,19 @@ class CouponPrematchTests(unittest.TestCase):
         ]}
         quotes=nba.parse_prices(row)
         self.assertEqual([(q['direction'],q['threshold']) for q in quotes],[('over',5),('under',21),('over',22)])
+    def test_nba_added_markets_require_explicit_player_and_matching_line(self):
+        def q(name,sp):return {'status':1,'display':True,'price':2.1,'metadata':{'name':name,'offer_state_id':1,'specifiers':sp}}
+        player={'player':'Player, Test'}
+        markets=[{'name':name,'odds':[q('Player, Test - powyżej 2.5',{**player,'total':'2.5'}),q('Other - powyżej 2.5',{**player,'total':'2.5'})]} for name in ('Zawodnik - liczba rzutów wolnych (z dogrywką)','Zawodnik - liczba trafionych rzutów wolnych (z dogrywką)','Zawodnik - liczba oddanych rzutów za 2pkt (z dogrywką)','Zawodnik - liczba trafionych rzutów za 2pkt (z dogrywką)')]
+        markets.append({'name':'Zawodnik - double double (z dogrywką)','odds':[q('Player, Test - Tak',player),q('Player, Test - Nie',player),q('Other - Tak',player),q('Player, Test - Tak',{**player,'total':1})]})
+        quotes=nba.parse_prices({'markets':markets})
+        self.assertEqual([(x['stat'],x['direction'],x['threshold']) for x in quotes], [('FTAttempted','over',3),('FTMade','over',3),('2PTAttempted','over',3),('2PTMade','over',3),('DD','over',1),('DD','under',0)])
+    def test_nba_two_point_derived_from_valid_boxscore(self):
+        def stats(fg,three):
+            d={'boxscore':{'players':[{'team':{'id':'1'},'statistics':[{'labels':['MIN','FG','3PT','FT'],'athletes':[{'athlete':{'id':'2'},'stats':['30',fg,three,'3-4']}]}]}]}}
+            return espn.summary_stats(d)[1]['1']['2']['stats']
+        good=stats('9-15','4-7');self.assertEqual((good['2PTMade'],good['2PTAttempted']),(5,8));self.assertEqual(good['FTMade'],3)
+        self.assertNotIn('2PTMade',stats('2-5','3-4'))
     def test_nba_quote_reports_verified_bookmaker_kickoff(self):
         f={'home':'LA Lakers','away':'Boston Celtics','kickoff':KICK,'finished':False,'state':'pre'}
         row=event(4,'LA Lakers','Boston Celtics',1,2)

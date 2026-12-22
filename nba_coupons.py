@@ -53,6 +53,9 @@ STATS={
  'asysty':'AST','asyst':'AST','asyste':'AST','trojki':'3PTMade','trojek':'3PTMade',
  'trafione trojki':'3PTMade','trafionych trojek':'3PTMade','celne rzuty za 3':'3PTMade','celnych rzutow za 3':'3PTMade',
  'trafione rzuty za 3pkt':'3PTMade','trafionych rzutow za 3pkt':'3PTMade','oddanych rzutow za 3pkt':'3PTAttempted','oddane rzuty za 3pkt':'3PTAttempted','straty':'TO','strat':'TO','trafionych rzutow z gry':'FGMade','trafione rzuty z gry':'FGMade','oddanych rzutow rzutow z gry':'FGAttempted','oddanych rzutow z gry':'FGAttempted','przechwyty':'STL','przechwytow':'STL','bloki':'BLK','blokow':'BLK',
+ 'rzuty wolne':'FTAttempted','rzutow wolnych':'FTAttempted','oddanych rzutow wolnych':'FTAttempted','trafionych rzutow wolnych':'FTMade','trafione rzuty wolne':'FTMade',
+ 'oddanych rzutow za 2pkt':'2PTAttempted','trafionych rzutow za 2pkt':'2PTMade','oddane rzuty za 2pkt':'2PTAttempted','trafione rzuty za 2pkt':'2PTMade',
+ 'faule':'PF','fauli':'PF','double double':'DD','triple double':'TD',
  'punkty zbiorki asysty':'PRA','punktow zbiorek asyst':'PRA',
  'punkty zbiorki':'PR','punktow zbiorek':'PR','punkty asysty':'PA','punktow asyst':'PA',
  'zbiorki asysty':'RA','zbiorek asyst':'RA'
@@ -147,7 +150,13 @@ def parse_prices(row,state=1):
             # and “Last, First - powyżej/poniżej 21.5” with a total.
             plus=re.fullmatch(r'(?:(.+?)(?:\s*[-–—]\s*|\s+))?(\d+)\s*\+',name)
             selection=re.fullmatch(r'(?:(.+?)\s*[-–—]\s*)?(powyżej|powyzej|over|poniżej|ponizej|under)\s+(\d+(?:[.,]\d+)?)',name,re.I)
-            if threshold is None:
+            if key in ('DD','TD'):
+                # Explicit yes/no propositions only, not a quoted alternate line.
+                binary=re.fullmatch(r'(?:(.+?)\s*[-–—]\s*)?(tak|nie|yes|no)',name,re.I)
+                if threshold is not None or not binary or (binary[1] is not None and sb.norm(binary[1])!=pnorm) or line is not None or milestone is not None:continue
+                direction='over' if sb.norm(binary[2]) in ('tak','yes') else 'under'
+                n=1 if direction=='over' else 0
+            elif threshold is None:
                 if selection and (selection[1] is None or sb.norm(selection[1])==pnorm) and milestone is None and line is not None and float(selection[3].replace(',','.'))==line and line%1==.5:
                     direction='under' if sb.norm(selection[2]) in ('ponizej','under') else 'over'
                     n=int(line) if direction=='under' else int(line+.5)
@@ -187,11 +196,11 @@ def quotes(f,day,diagnostic=False):
         if True:
             samples=[]
             for m in match.get('markets') or []:
-                if isinstance(m,dict) and m.get('id') in (235311,235312,235313,235314,235315,233565,233566,233567):
+                if isinstance(m,dict) and m.get('id') in (235311,235312,235313,235314,235315,233565,233566,233567,231805,231804,231809,231808,231811,233573,233574):
                     q=next(iter(m.get('odds') or []),{})
                     md=q.get('metadata') or {}
                     samples.append((str(m.get('name',''))[:80],str(md.get('name',''))[:100],md.get('specifiers'),md.get('extra'),q.get('status'),q.get('display'),md.get('offer_state_id')))
-                    if len(samples)>=8:break
+                    if len(samples)>=20:break
             print('NBA Superbet format sample: '+str(samples),flush=True)
     return {'matched':True,'reason':'' if prices else 'Brak rozpoznanych aktywnych rynków zawodników.','quotes':prices,'markets':groups,'offerCount':total,
             'provider':sb.PROVIDER,'live':False,'offerKickoff':sb.timestamp(match['fixture']['utc_date']),'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),

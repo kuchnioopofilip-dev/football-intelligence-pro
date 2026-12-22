@@ -67,7 +67,7 @@ function ctRecord(sport,legs,config){
   if(seen.has(key))continue;
   if(rows.length>=3000){ctStorageError=true;break;}
   seen.add(key);changed=true;
-  rows.push({key,sport,fixture:{id:String(f.id),leagueId:f.leagueId||'',date:f.date,kickoff:f.kickoff,home:f.home,away:f.away,homeId:String(f.homeId),awayId:String(f.awayId)},playerId:c.playerId||null,teamId:c.teamId?String(c.teamId):null,stat:c.stat,market:c.marketKey||c.stat,side:c.side||c.direction,threshold:c.threshold,label:sport==='nba'?c.player+' · '+(c.direction==='under'?'maks. ': '')+c.threshold+(c.direction==='under'?'':'+')+' '+nbcLabel[c.stat]:c.label,odds:c.odds,hits:c.hits,n:c.n,filters:config.filters||ctDefault,recordedAt:new Date().toISOString(),status:'pending'});
+  rows.push({key,sport,fixture:{id:String(f.id),leagueId:f.leagueId||'',date:f.date,kickoff:f.kickoff,home:f.home,away:f.away,homeId:String(f.homeId),awayId:String(f.awayId)},playerId:c.playerId||null,teamId:c.teamId?String(c.teamId):null,stat:c.stat,market:c.marketKey||c.stat,side:c.side||c.direction,threshold:c.threshold,label:sport==='nba'?c.player+' · '+nbcLegName(c):c.label,odds:c.odds,hits:c.hits,n:c.n,filters:config.filters||ctDefault,recordedAt:new Date().toISOString(),status:'pending'});
  }
  if(changed)ctSave(rows);
 }
