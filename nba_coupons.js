@@ -229,7 +229,9 @@ function nbcGroupOffer(offer,stat='all',search=''){
     return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
   }
-  $('nbcNavigator').hidden=false;
+  // User-facing NBA view contains the coupon cards only. Keep the candidate
+  // data and controls available internally, but never render the hidden list.
+  if($('nbcNavigator').hidden)return;
   rawIndex=new Map();
   let total=0,live=0;for(const f of upcoming){const item=get(f);total+=item?.offer?.offerCount||0;if(nbcOfferFresh(item?.offer,f,now))live+=item.offer.offerCount||0;}
   $('nbcTotals').textContent=upcoming.length+' meczów przed rozpoczęciem · '+total+' pobranych kursów · '+live+' aktualnych · '+fresh.length+' typów zgodnych z filtrem. '+(mode==='offer'?'Pełna oferta obejmuje również rynki nieobsługiwane przez modele.':mode==='filtered'?'Wyłącznie aktualne linie spełniające wybrane minimum trafień.':'Średnie bez przypisywania niepotwierdzonych cen.');
