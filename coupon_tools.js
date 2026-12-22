@@ -20,9 +20,9 @@ function ctHitSummary(rows){
   return {pct,count:matching.length,matches:new Set(matching.map(r=>(r.fixture.leagueId||'')+':'+r.fixture.id)).size};
  });
 }
-function ctHitPanel(rows,selected,loading){
+function ctHitPanel(rows,selected,loading,keepLast=false){
  const picked=rows.filter(r=>ctPass(r,selected));
- return '<div class="ct-coverage"><h3>Dostępne linie według trafień historycznych</h3><p class="muted">'+(loading?'Analiza w toku — na razie ': '')+picked.length+' z '+rows.length+' zweryfikowanych linii spełnia ustawione minimum. Dotknij procentu, aby zmienić filtr.</p><div class="ct-coverage-grid">'+ctHitSummary(rows).map(t=>'<button type="button" class="ct-coverage-tile" data-ct-hit="'+t.pct+'" aria-pressed="'+(t.pct===Math.round(selected*100))+'" '+(loading?'disabled':'')+'><span>'+t.pct+'%+</span><strong>'+t.count+'</strong><small>'+t.matches+' meczów</small></button>').join('')+'</div><small>Liczby dotyczą aktywnych kursów i wybranych filtrów historii. Wyższe progi zawierają mniej lub tyle samo linii.</small></div>';
+ return '<div class="ct-coverage"><h3>Dostępne linie według trafień historycznych</h3><p class="muted">'+(loading?'Analiza w toku — na razie ': '')+picked.length+' z '+rows.length+(keepLast?' zachowanych linii':' zweryfikowanych linii')+' spełnia ustawione minimum. Dotknij procentu, aby zmienić filtr.</p><div class="ct-coverage-grid">'+ctHitSummary(rows).map(t=>'<button type="button" class="ct-coverage-tile" data-ct-hit="'+t.pct+'" aria-pressed="'+(t.pct===Math.round(selected*100))+'" '+(loading?'disabled':'')+'><span>'+t.pct+'%+</span><strong>'+t.count+'</strong><small>'+t.matches+' meczów</small></button>').join('')+'</div><small>'+(keepLast?'Obejmuje ostatni odczyt, także kursy nieaktualne. Aktualność podano osobno.':'Liczby dotyczą aktywnych kursów i wybranych filtrów historii. Wyższe progi zawierają mniej lub tyle samo linii.')+'</small></div>';
 }
 function ctLegFloor(legs){return legs.length?Math.min(...legs.map(r=>r.hits/r.n)):0;}
 function ctTicketFloor(b){return '<p class="ct-ticket-floor">Najniższa trafialność historyczna w zestawie: <strong>'+Math.round(ctLegFloor(b.legs)*100)+'%</strong></p>';}

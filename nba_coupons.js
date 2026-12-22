@@ -64,7 +64,10 @@ function nbcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  for(const v of map.values())if(v)verified.push(v);
  return {verified,stats};
 }
-function nbcFresh(c,now=Date.now()){const at=Date.parse(c.fetchedAt);return Number.isFinite(c.odds)&&c.odds>1&&Number.isFinite(at)&&at<=now+60000&&now-at<=180000&&!c.live&&Number.isFinite(c.offerKickoff)&&c.offerKickoff*1000>now&&nbcUpcoming(c.fixture,now);}
+// Past observations can still be browsed after the quote expires. Never use
+// those observations as a current offer or in an active coupon.
+function nbcKnown(c,now=Date.now()){const at=Date.parse(c.fetchedAt);return Number.isFinite(c.odds)&&c.odds>1&&Number.isFinite(at)&&at<=now+60000&&!c.live&&Number.isFinite(c.offerKickoff)&&c.offerKickoff*1000>now&&nbcUpcoming(c.fixture,now);}
+function nbcFresh(c,now=Date.now()){return nbcKnown(c,now)&&!c.unconfirmed&&now-Date.parse(c.fetchedAt)<=180000;}
 // One ordinary AKO quote per distinct fixture. ALL rows passing the
 // selected minimum compete by price. Do not silently raise the minimum or
 // trade a higher attainable total for a higher historical percentage.
@@ -126,24 +129,25 @@ function nbcBuildFiltered(rows,target,now=Date.now(),minimum=0.6){
  return nbcBuild(rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now)),target,now);
 }
 // Rank every eligible, fresh line by historical hit rate, highest first.
-function nbcAllEligible(rows,minimum,now){
- return rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now)).slice().sort((a,b)=>nbcRate(b)-nbcRate(a)||b.odds-a.odds);
+function nbcAllEligible(rows,minimum,now,keepLast=false){
+ return rows.filter(r=>ctPass(r,minimum)&&(keepLast?nbcKnown(r,now):nbcFresh(r,now))).slice().sort((a,b)=>nbcRate(b)-nbcRate(a)||b.odds-a.odds);
 }
 // Top-level <section> elements are reserved for app views and hidden unless active.
 function nbcAllLinesJump(rows,prefix='nbc'){
  return '<button type="button" class="nbc-rank-jump primary" data-rank-jump aria-controls="'+prefix+'AllLines">Zobacz wszystkie typy ('+rows.length+') ↓</button>';
 }
-function nbcAllLinesSummary(rows,minimum,prefix='nbc'){
- return '<div class="nbc-all-lines" role="region" aria-labelledby="'+prefix+'AllLinesHeading" tabindex="-1" id="'+prefix+'AllLines"><h3 id="'+prefix+'AllLinesHeading">Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.</p><div id="'+prefix+'AllLinesRows">'+(rows.length?'':'<p class="muted">Brak aktualnych typów spełniających filtr.</p>')+'</div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></div>';
+function nbcAllLinesSummary(rows,minimum,prefix='nbc',keepLast=false){
+ return '<div class="nbc-all-lines" role="region" aria-labelledby="'+prefix+'AllLinesHeading" tabindex="-1" id="'+prefix+'AllLines"><h3 id="'+prefix+'AllLinesHeading">Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.'+(keepLast?' Kursy niepotwierdzone pozostają na liście jako ostatni odczyt.':'')+'</p><div id="'+prefix+'AllLinesRows">'+(rows.length?'':'<p class="muted">Brak typów spełniających filtr.</p>')+'</div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></div>';
 }
 function nbcJumpToRank(prefix='nbc'){
  const list=$(prefix+'AllLines');if(!list)return;
  list.focus({preventScroll:true});list.scrollIntoView({block:'start',behavior:'smooth'});
 }
-function nbcRankPage(rows,shown,minimum,now,prefix='nbc'){
+function nbcRankKey(c){return JSON.stringify([c.fixture.leagueId||'',c.fixture.id,c.playerId,c.stat,c.direction||c.side,c.threshold,c.marketId,c.selection]);}
+function nbcRankPage(rows,shown,minimum,now,prefix='nbc',keepLast=false){
  const box=$(prefix+'AllLinesRows'),button=$(prefix+'AllMore');if(!box||!button)return shown;
- const next=rows.slice(shown,shown+40).filter(c=>nbcFresh(c,now)&&ctPass(c,minimum));
- box.insertAdjacentHTML('beforeend',next.map(c=>'<div class="nbc-all-line"><div><strong>'+esc(c.label||c.player+' · '+nbcLegName(c))+'</strong><small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+(c.fixture.date?' · '+esc(c.fixture.date):'')+'</small><small>'+c.hits+'/'+c.n+' · <b class="nbc-rank-rate">'+Math.round(nbcRate(c)*100)+'%</b> '+(c.samples?.length>1?'minimum z obu prób':'trafień')+'</small></div><b class="nbc-price">'+c.odds.toFixed(2).replace('.',',')+'</b></div>').join(''));
+ const next=rows.slice(shown,shown+40).filter(c=>(keepLast?nbcKnown(c,now):nbcFresh(c,now))&&ctPass(c,minimum));
+ box.insertAdjacentHTML('beforeend',next.map(c=>{const current=nbcFresh(c,now);return '<div class="nbc-all-line" data-rank-key="'+esc(nbcRankKey(c))+'"><div><strong>'+esc(c.label||c.player+' · '+nbcLegName(c))+'</strong><small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+(c.fixture.date?' · '+esc(c.fixture.date):'')+'</small><small>'+c.hits+'/'+c.n+' · <b class="nbc-rank-rate">'+Math.round(nbcRate(c)*100)+'%</b> '+(c.samples?.length>1?'minimum z obu prób':'trafień')+'</small>'+(!current?'<small class="nbc-notice">Ostatni odczyt · kurs nieaktualny</small>':'')+'</div><b class="nbc-price"'+(!current?' title="Kurs niepotwierdzony" style="opacity:.65"':'')+'>'+c.odds.toFixed(2).replace('.',',')+'</b></div>';}).join(''));
  shown=Math.min(shown+40,rows.length);button.hidden=shown>=rows.length;button.textContent='Pokaż kolejne ('+(rows.length-shown)+')';return shown;
 }
 function nbcOfferFresh(offer,f,now=Date.now()){
@@ -204,7 +208,9 @@ function nbcGroupOffer(offer,stat='all',search=''){
  `;document.head.append(style);
  const today=archiveToday();$('nbcDate').value=today;$('nbcDate').min=today;$('nbcDate').max=archiveDateShift(today,7);
  const nba=$('nba');if(nba){const jump=document.createElement('button');jump.className='primary';jump.type='button';jump.textContent='Kupony NBA · zestawy dnia';jump.dataset.fiGo='nbaCoupons';jump.style.cssText='width:100%;margin-bottom:12px';nba.prepend(jump);}
- let seq=0,running=false,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set(),allLines=[],allShown=0;
+ let seq=0,running=false,autoBusy=false,autoRetryAt=0,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set(),allLines=[],allShown=0;
+ const lastAttempt=new Map();
+ const cacheKey='fi-nba-scan-v1';
  const money=x=>Number.isFinite(x)?x.toFixed(2).replace('.',','):'—';
  const mean=(v,n)=>Number.isFinite(v)?money(v)+' ('+n+' wyst.)':'—';
  const label=c=>esc(c.player)+' · '+esc(nbcLegName(c));
@@ -234,20 +240,24 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const matchFilter=available.has(chosen)?chosen:'all';
   if(!available.has(chosen)&&chosen!=='all')$('nbcMatch').value='all';
   const filter=c=>(stat==='all'||c.stat===stat),find=c=>!search||nbcNorm(c.player+' '+(nbcLabel[c.stat]||'')+' '+c.market).includes(search);
-  const pool=upcoming.flatMap(f=>(get(f)?.verified||[]).filter(c=>filter(c)&&nbcFresh(c,now)));
-  const fresh=nbcAllEligible(pool,config.hit,now);
-  const fingerprint=JSON.stringify([config.dates,config.n,config.hit,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n])]);
+  const pool=upcoming.flatMap(f=>(get(f)?.verified||[]).filter(c=>filter(c)&&nbcKnown(c,now)));
+  const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
+  const fingerprint=JSON.stringify([config.dates,config.n,config.hit,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(fingerprint!==ticketCache){
-   ticketCache=fingerprint;lastLegs=[];allLines=fresh;allShown=0;ctHistoryReset('nbcCards');
+   // Preserve pagination and the visible row across expiration/refresh.
+   const oldRows=[...$('nbcCards').querySelectorAll('[data-rank-key]')],anchor=oldRows.find(el=>el.getBoundingClientRect().bottom>80&&el.getBoundingClientRect().top<innerHeight),anchorKey=anchor?.dataset.rankKey,anchorTop=anchor?.getBoundingClientRect().top;
+   const count=Math.max(40,allShown,anchorKey?(saved.findIndex(c=>nbcRankKey(c)===anchorKey)+1):0);
+   ticketCache=fingerprint;lastLegs=[];allLines=saved;allShown=0;ctHistoryReset('nbcCards');
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'}];
    const matches=new Set(fresh.map(c=>String(c.fixture.id))).size,rangeLabel=config.dates.length>1?config.dates[0]+' – '+config.dates.at(-1):config.date;
-   const coverage='<p class="muted">'+matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem.</p>';
-   if(running){$('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,true)+coverage+'<p class="muted">Trwa skanowanie. Zestawy pojawią się po zakończeniu pobierania.</p></div>';return;}
-   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+nbcAllLinesJump(fresh)+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   const coverage='<p class="muted">'+matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem. '+fresh.length+' aktualnych · '+(saved.length-fresh.length)+' ostatnich odczytów.</p>';
+   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+coverage+nbcAllLinesJump(saved)+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+'</div>';
-   }).join('')+'</div>'+nbcAllLinesSummary(fresh,config.hit)+'<p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
-   showMoreLines();
+   }).join('')+'</div>'+nbcAllLinesSummary(saved,config.hit,'nbc',true)+'<p class="muted">Trafienia historyczne nie są gwarancją wyniku. Kursy wymagają ponownego potwierdzenia po 3 minutach. Statystyki pozostają widoczne; tylko aktualne kursy trafiają do zestawów. Oferta odświeża się podczas przeglądania.</p></div>';
+   while(allShown<Math.min(count,allLines.length))showMoreLines();
+   if(!allLines.length)showMoreLines();
+   if(anchorKey){const replacement=[...$('nbcCards').querySelectorAll('[data-rank-key]')].find(el=>el.dataset.rankKey===anchorKey);if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-anchorTop);}
   }
   if(!running)ctRecord('nba',lastLegs,config);
   // User-facing NBA view contains the coupon cards only. Keep the candidate
@@ -272,30 +282,56 @@ function nbcGroupOffer(offer,stat='all',search=''){
    return '<details class="nbc-match" data-nbc-match="'+esc(id)+'" '+(expanded?'open':'')+'><summary><span class="nbc-match-title">'+esc(f.home)+' – '+esc(f.away)+'</span><span class="nbc-match-meta">'+esc(f.date)+' · '+esc(f.time)+' czasu PL · '+'Przed meczem'+'</span><span class="nbc-counts"><span class="nbc-chip '+(active?'good':'old')+'">'+count+' kursów '+(active?'aktywnych':count?'zapisanych':'')+'</span><span class="nbc-chip">'+(offer?.markets?.length||0)+' rynków</span><span class="nbc-chip">'+(item.verified||[]).filter(c=>filter(c)&&ctPass(c,config.hit)&&nbcFresh(c,now)).length+' typów z filtrem</span></span></summary><div class="nbc-match-content">'+(item.offerStatus?'<p class="nbc-time">'+esc(item.offerStatus)+'</p>':'')+content+'</div></details>';
   }).join('')||'<p class="muted">Brak meczów przed rozpoczęciem w wybranym dniu.</p>';
  }
- function showMoreLines(){allShown=nbcRankPage(allLines,allShown,config.hit,Date.now());}
+ function showMoreLines(){allShown=nbcRankPage(allLines,allShown,config.hit,Date.now(),'nbc',true);}
  function updateItem(f){
   const item=get(f);if(!item?.analysis)return;
-  const c=nbcCollect(item.analysis,item.offer,config.n,0,Date.now(),config.filters);item.stats=c.stats;item.verified=c.verified;
+  const now=Date.now(),offer=item.offer,at=Date.parse(offer?.fetchedAt);
+  // Compute the historical snapshot even if the request took longer than
+  // the quote's lifetime, but display it as expired at the actual time.
+  const asOf=Number.isFinite(at)&&at<=now+60000&&nbcUpcoming(f,now)?Math.min(now,at+180000):now;
+  const c=nbcCollect(item.analysis,offer,config.n,0,asOf,config.filters);item.stats=c.stats;
+  if(nbcOfferFresh(offer,f,asOf)&&offer.quotes?.length)item.verified=c.verified;
+  else item.verified=(item.verified||[]).map(r=>({...r,unconfirmed:true}));
  }
  function setBusy(b){running=b;$('nbcStart').disabled=b;$('nbcStop').disabled=!b;$('nbcRefresh').disabled=b||!games.length;for(const id of ['nbcDate','nbcRange','nbcN','nbcMin','nbcVenue','nbcMinutes','nbcCoverage'])$(id).disabled=b;}
- function invalidate(){if(!running){config=null;games=[];details.clear();openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
+ function clearScanCache(){try{sessionStorage.removeItem(cacheKey);}catch{}}
+ function saveScan(){
+  if(!config||!games.length)return;
+  try{
+   const entries=games.filter(f=>nbcUpcoming(f)).map(f=>{const it=get(f)||{},offer=it.offer?{...it.offer,markets:[]}:null;return [f,{offer,analysis:it.analysis,offerStatus:it.offerStatus,historyStatus:it.historyStatus,verified:!offer?.matched||!offer.quotes?.length?(it.verified||[]).map(({samples,...row})=>row):[]}];});
+   sessionStorage.setItem(cacheKey,JSON.stringify({config,entries,stat:$('nbcStat').value,range:$('nbcRange').value,shown:allShown}));
+  }catch{/* Storage is optional; the live scan still works. */}
+ }
+ function restoreScan(){
+  try{
+   const snapshot=JSON.parse(sessionStorage.getItem(cacheKey)||'null'),c=snapshot?.config;
+   if(!c||!Array.isArray(c.dates)||!c.dates.some(d=>d>=archiveToday())||![1,3,7].includes(Number(snapshot.range))||!Array.isArray(snapshot.entries))return;
+   const entries=snapshot.entries.filter(([f])=>nbcUpcoming(f)&&c.dates.includes(f.date));if(!entries.length)return;
+   config=c;games=entries.map(([f])=>f);details=new Map(entries.map(([f,it])=>[String(f.id),it]));
+   $('nbcDate').value=c.date;$('nbcRange').value=snapshot.range;$('nbcN').value=String(c.n);$('nbcMin').value=String(Math.round(c.hit*100));$('nbcStat').value=snapshot.stat||'all';$('nbcVenue').value=c.filters.venue;$('nbcMinutes').value=String(c.filters.minutes);$('nbcCoverage').value=String(c.filters.coverage);
+   for(const f of games){$('nbcMatch').add(new Option(f.date+' · '+f.time+' · '+f.home+' – '+f.away,String(f.id)));updateItem(f);}
+   allShown=Math.min(1000,Math.max(0,Number(snapshot.shown)||0));setBusy(false);finishStatus();render();
+  }catch{config=null;games=[];details.clear();clearScanCache();}
+ }
+ function invalidate(){if(!running){seq++;config=null;games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
  for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
- for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();};
- $('nbcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank();return;}if(e.target.closest('#nbcAllMore')&&config){showMoreLines();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
- $('nbcStat').onchange=render;$('nbcMatch').onchange=render;
+ for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();saveScan();};
+ $('nbcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank();return;}if(e.target.closest('#nbcAllMore')&&config){showMoreLines();saveScan();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
+ $('nbcStat').onchange=()=>{render();saveScan();};$('nbcMatch').onchange=render;
  $('nbcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,180);};
  root.addEventListener('click',e=>{const b=e.target.closest('button[data-nbc-mode]');if(!b)return;mode=b.dataset.nbcMode;for(const x of root.querySelectorAll('button[data-nbc-mode]'))x.setAttribute('aria-pressed',String(x.dataset.nbcMode===mode));render();});
  $('nbcCandidates').addEventListener('toggle',e=>{const t=e.target;if(t?.dataset?.nbcMarket&&t.open){const m=rawIndex.get(t.dataset.nbcMarket),box=t.querySelector('.nbc-market-rows');if(m&&box&&!box.innerHTML)box.innerHTML=rawRows(m);}},true);
- $('nbcStop').onclick=()=>{seq++;setBusy(false);$('nbcStatus').textContent='Przerwano. Pokazano tylko pobrane dane.';render();};
- async function fetchOffers(my,fs){
-  $('nbcProgress').max=Math.max(1,fs.length);$('nbcProgress').value=0;
+ $('nbcStop').onclick=()=>{seq++;autoRetryAt=Date.now()+180000;setBusy(false);$('nbcStatus').textContent='Przerwano. Pokazano tylko pobrane dane.';render();saveScan();};
+ async function fetchOffers(my,fs,quiet=false){
+  if(!quiet){$('nbcProgress').max=Math.max(1,fs.length);$('nbcProgress').value=0;}
   for(let i=0;i<fs.length;i++){
    const f=fs[i],item=get(f);if(my!==seq)return;
-   $('nbcStatus').textContent='Superbet '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;
-   if(!nbcUpcoming(f)){item.verified=[];item.offerStatus='Mecz rozpoczęty lub niedostępny.';$('nbcProgress').value=i+1;render();continue;}
+   if(!quiet)$('nbcStatus').textContent='Superbet '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;
+   if(!nbcUpcoming(f)){item.verified=[];item.offerStatus='Mecz rozpoczęty lub niedostępny.';if(!quiet){$('nbcProgress').value=i+1;render();}continue;}
+   lastAttempt.set(String(f.id),Date.now());
    try{const offer=await callApi('nba/coupon-quotes',{date:f.date,id:f.id});if(my!==seq)return;item.offer=offer;item.offerStatus=offer.matched?(offer.offerCount||0)+' aktywnych kursów w chwili pobrania · '+(offer.fetchedAt?new Date(offer.fetchedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}):'')+(offer.reason?' · '+offer.reason:''):(offer.reason||'Brak oferty.');updateItem(f);}
-   catch(e){if(my!==seq)return;item.offer=null;item.verified=[];item.offerStatus='Nie udało się odświeżyć: '+e.message;}
-   $('nbcProgress').value=i+1;render();
+   catch(e){if(my!==seq)return;item.offer=null;item.verified=(item.verified||[]).map(r=>({...r,unconfirmed:true}));item.offerStatus='Nie udało się odświeżyć: '+e.message;if(quiet){autoRetryAt=Date.now()+180000;return;}}
+   if(!quiet){$('nbcProgress').value=i+1;render();}
   }
  }
  async function fetchHistory(my,fs){
@@ -320,13 +356,13 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const errors=eligible.filter(f=>!get(f)?.offer||get(f)?.historyStatus?.startsWith('Historia niedostępna')).length;
   $('nbcStatus').textContent='Gotowe: '+eligible.length+' meczów przed rozpoczęciem · '+total+' aktualnych kursów · '+withProps+' meczów z kursami zawodników · '+ready+' meczów z historią.'+(missing?' '+missing+' meczów bez aktualnych rozpoznanych kursów zawodników.':'')+(errors?' Niekompletne dane dla '+errors+' meczów; odśwież.':'')+(config.scheduleErrors.length?' Nie udało się pobrać terminarza: '+config.scheduleErrors.join(', ')+'. Uruchom skan ponownie.':'');
  }
- $('nbcRefresh').onclick=async()=>{if(running||!config)return;const my=++seq;setBusy(true);try{await fetchOffers(my,games);if(my!==seq)return;await fetchHistory(my,games);if(my!==seq)return;await refreshStale(my);if(my===seq)finishStatus();}finally{if(my===seq){setBusy(false);render();}}};
+ $('nbcRefresh').onclick=async()=>{if(running||!config)return;const my=++seq;setBusy(true);try{await fetchOffers(my,games);if(my!==seq)return;await fetchHistory(my,games);if(my!==seq)return;await refreshStale(my);if(my===seq)finishStatus();}finally{if(my===seq){setBusy(false);render();saveScan();}}};
  $('nbcStart').onclick=async()=>{
   if(running)return;
   const dates=nbcDateRange($('nbcDate').value,Number($('nbcRange').value),archiveToday());
   if(!dates.length){$('nbcStatus').textContent='Wybierz datę od dziś do 7 dni naprzód.';return;}
   const my=++seq;
-  config={date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
+  config={date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
   $('nbcProgress').max=dates.length;$('nbcProgress').value=0;
   try{
    const schedules=[];
@@ -344,9 +380,18 @@ function nbcGroupOffer(offer,stat='all',search=''){
    await refreshStale(my);
    if(my===seq)finishStatus();
   }catch(e){if(my===seq)$('nbcStatus').textContent=e.message;}
-  finally{if(my===seq){setBusy(false);render();}}
+  finally{if(my===seq){setBusy(false);render();saveScan();}}
  };
- setInterval(()=>{if(config&&document.body.dataset.view==='nbaCoupons'&&Date.now()>=nextExpiry)render();},1000);
- document.addEventListener('visibilitychange',()=>{if(config&&!document.hidden)render();});
+ async function autoRefresh(){
+  if(!config||running||autoBusy||document.hidden||document.body.dataset.view!=='nbaCoupons')return;
+  const now=Date.now();if(now<autoRetryAt)return;
+  const due=games.filter(f=>nbcUpcoming(f,now)&&get(f)?.analysis&&(get(f).offer?.matched||get(f).verified?.length)&&now-(lastAttempt.get(String(f.id))||0)>=90000&&(!nbcOfferFresh(get(f).offer,f,now)||now-Date.parse(get(f).offer.fetchedAt)>=120000));
+  if(!due.length)return;
+  const my=seq;autoBusy=true;
+  try{await fetchOffers(my,due,true);if(my===seq){finishStatus();render();saveScan();}}finally{autoBusy=false;}
+ }
+ setInterval(()=>{if(config&&!document.hidden&&document.body.dataset.view==='nbaCoupons'){if(Date.now()>=nextExpiry){render();if(!running&&!autoBusy)finishStatus();}autoRefresh();}},1000);
+ document.addEventListener('visibilitychange',()=>{if(config&&!document.hidden){render();autoRefresh();}});
+ restoreScan();
 })();
 

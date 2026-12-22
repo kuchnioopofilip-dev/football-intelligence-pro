@@ -195,12 +195,26 @@ test('ranked list is immediately visible, paginated and strictly respects the se
   assert.equal(shown,50);assert.equal(button.hidden,true);assert.ok(box.html.includes('60%</b>'));assert.ok(!box.html.includes('50%</b>'));
  }finally{ctx.$=oldDollar;}
 });
+test('NBA expiration keeps the historical ranking but never feeds stale quotes to coupons',()=>{
+ const row={...ctx.nbcCollect(nbaData,offer([nbaQuote('PTS',20)]),5,.6,now).verified[0]};
+ const expired=now+181000;
+ assert.equal(ctx.nbcAllEligible([row],.6,expired,true).length,1);
+ assert.equal(ctx.nbcAllEligible([row],.6,expired).length,0);
+ assert.equal(ctx.nbcBuild([row],2,expired),null);
+ assert.equal(ctx.nbcFresh({...row,unconfirmed:true},now),false);
+ assert.equal(ctx.nbcAllEligible([{...row,unconfirmed:true}],.6,now,true).length,1);
+ assert.equal(ctx.nbcAllEligible([row],.7,expired,true).length,0);
+ assert.equal(ctx.nbcAllEligible([row],.6,kickoff*1000,true).length,0);
+ const box={html:'',insertAdjacentHTML(pos,html){this.html+=html;}},button={hidden:true,textContent:''};
+ const oldDollar=ctx.$;ctx.$=id=>id==='nbcAllLinesRows'?box:id==='nbcAllMore'?button:null;ctx.esc=x=>String(x);
+ try{ctx.nbcRankPage([row],0,.6,expired,'nbc',true);assert.ok(box.html.includes('kurs nieaktualny'));assert.ok(box.html.includes('60%</b>'));}finally{ctx.$=oldDollar;}
+});
 test('neither coupon screen renders the removed long coupon',()=>{
  for(const file of ['nba_coupons.js','football_coupons.js']){
   const code=fs.readFileSync(file,'utf8');
   assert.ok(!code.includes('Tasiemka 100+'));
   assert.ok(!code.includes('v:100,title'));
-  assert.ok(code.includes('nbcAllLinesSummary(fresh,config.hit'));
+  assert.ok(/nbcAllLinesSummary\((fresh|saved),config.hit/.test(code));
  }
 });
 
