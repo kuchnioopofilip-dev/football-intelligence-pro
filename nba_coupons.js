@@ -78,14 +78,23 @@ function nbcBuild(rows,target,now=Date.now()){
  }
  // Disallow same-match multiplication: ordinary AKO product only.
  if(target>=100)return nbcBuildLong(grouped,target);
- const max=6,lo=target*.90,hi=target*1.12;
+ const isTwo=target===2;
+ // A single quoted selection is a valid result for odds around 2.00.
+ // Consider every current single first; it also provides a fallback and
+ // a safe upper bound for subsequent multi-match combinations.
+ const singles=isTwo?[...grouped.values()].flat().map(r=>({rows:[r],log:Math.log(r.odds),quality:Math.log(r.p),odds:r.odds})):[];
+ const distance=s=>Math.abs((s.odds??Math.exp(s.log))-target);
+ const rankTwo=(a,b)=>distance(a)-distance(b)||b.quality-a.quality||a.rows.length-b.rows.length;
+ const nearestSingle=singles.sort(rankTwo)[0];
+ const max=6,lo=target*.90,hi=isTwo&&nearestSingle?target+distance(nearestSingle):target*1.12;
  const limit=Math.log(hi),goal=Math.log(target);
  let states=[{rows:[],log:0,quality:0}];
  for(const group of grouped.values()){
   // Preserve odds diversity, select the better historical rate in each bin.
   const bins=new Map();
-  for(const r of group){const key=Math.round(Math.log(r.odds)*20);const old=bins.get(key);if(!old||r.p>old.p||(r.p===old.p&&r.threshold>old.threshold))bins.set(key,r);}
-  const options=[...bins.values()].sort((a,b)=>b.p-a.p||a.odds-b.odds).slice(0,42);
+  for(const r of group){const key=Math.round(Math.log(r.odds)*(isTwo?2000:20));const old=bins.get(key);if(!old||r.p>old.p||(r.p===old.p&&r.threshold>old.threshold))bins.set(key,r);}
+  const ordered=[...bins.values()].sort((a,b)=>b.p-a.p||a.odds-b.odds);
+  const options=isTwo?ordered:ordered.slice(0,42);
   const expanded=states.slice();
   for(const st of states){if(st.rows.length>=max)continue;for(const r of options){
    const log=st.log+Math.log(r.odds);if(log>limit+1e-10)continue;
@@ -93,8 +102,14 @@ function nbcBuild(rows,target,now=Date.now()){
   }}
   // Keep the most reliable path for a narrow log-price bucket and count.
   const best=new Map();
-  for(const st of expanded){const k=st.rows.length+'|'+Math.round(st.log*160);const old=best.get(k);if(!old||st.quality>old.quality)best.set(k,st);}
+  for(const st of expanded){const k=st.rows.length+'|'+Math.round(st.log*(isTwo?2000:160));const old=best.get(k);if(!old||st.quality>old.quality)best.set(k,st);}
   states=[...best.values()].sort((a,b)=>Math.abs(a.log-goal)-Math.abs(b.log-goal)||b.quality-a.quality).slice(0,4200);
+ }
+ if(isTwo){
+  const best=[...singles,...states.filter(s=>s.rows.length>=2)].sort(rankTwo)[0];
+  if(!best)return null;
+  const odds=best.rows.reduce((a,r)=>a*r.odds,1);
+  return {legs:best.rows,odds,nearTarget:odds>=target*.90&&odds<=target*1.12};
  }
  const valid=states.filter(s=>s.rows.length>=2&&Math.exp(s.log)>=lo-1e-9&&Math.exp(s.log)<=hi+1e-9);
  const best=valid.sort((a,b)=>Math.abs(a.log-goal)-Math.abs(b.log-goal)||b.quality-a.quality||a.rows.length-b.rows.length)[0];
@@ -190,7 +205,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'},{v:100,title:'Tasiemka 100+'}];
    $('nbcCards').innerHTML='<div class="card"><h2>Zestawy dnia</h2><p class="muted">Data '+esc(config.date)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% trafień. 100+ bez limitu liczby meczów i bez górnego limitu kursu. Jeden typ z meczu, ponieważ kurs łączony w tym samym meczu wymaga wyceny bukmachera. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuild(fresh,t.v,now);
-    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+b.legs.length+' różnych meczów · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Nie znaleziono zestawu z aktualnych potwierdzonych kursów w tym zakresie.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
+    return '<div class="nbc-card" data-risk="'+(t.v===100?'long':'normal')+'"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy dostępny kurs przy aktualnych filtrach, poza zakresem 1,80–2,24.</p>':'')+(b.reached===false?'<p class="nbc-notice">Nie osiągnięto 100. To najwyższy możliwy kurs z aktualnych typów spełniających filtr (różne mecze).</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Nie znaleziono zestawu z aktualnych potwierdzonych kursów w tym zakresie.</p>')+(t.v===100?'<p class="nbc-notice">Bardzo wysokie ryzyko przegranej całego AKO.</p>':'')+'</div>';
    }).join('')+'</div><p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Kursy zmieniają się w czasie.</p></div>';
   }
   $('nbcNavigator').hidden=false;
