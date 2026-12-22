@@ -203,3 +203,13 @@ test('neither coupon screen renders the removed long coupon',()=>{
   assert.ok(code.includes('nbcAllLinesSummary(fresh,config.hit'));
  }
 });
+
+test('ranking is a visible region, not an app-view section hidden by global CSS',()=>{
+ for(const prefix of ['nbc','fc']){
+  const html=ctx.nbcAllLinesSummary([],0.6,prefix);
+  assert.match(html,/^<div class="nbc-all-lines" role="region"/);
+  assert.ok(html.includes('id="'+prefix+'AllLines"'));
+  assert.ok(html.endsWith('</div>'));
+  assert.ok(ctx.nbcAllLinesJump([],prefix).includes('aria-controls="'+prefix+'AllLines"'));
+ }
+});

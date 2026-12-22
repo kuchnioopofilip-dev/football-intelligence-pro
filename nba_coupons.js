@@ -129,8 +129,16 @@ function nbcBuildFiltered(rows,target,now=Date.now(),minimum=0.6){
 function nbcAllEligible(rows,minimum,now){
  return rows.filter(r=>ctPass(r,minimum)&&nbcFresh(r,now)).slice().sort((a,b)=>nbcRate(b)-nbcRate(a)||b.odds-a.odds);
 }
+// Top-level <section> elements are reserved for app views and hidden unless active.
+function nbcAllLinesJump(rows,prefix='nbc'){
+ return '<button type="button" class="nbc-rank-jump primary" data-rank-jump aria-controls="'+prefix+'AllLines">Zobacz wszystkie typy ('+rows.length+') ↓</button>';
+}
 function nbcAllLinesSummary(rows,minimum,prefix='nbc'){
- return '<section class="nbc-all-lines" id="'+prefix+'AllLines"><h3>Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.</p><div id="'+prefix+'AllLinesRows">'+(rows.length?'':'<p class="muted">Brak aktualnych typów spełniających filtr.</p>')+'</div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></section>';
+ return '<div class="nbc-all-lines" role="region" aria-labelledby="'+prefix+'AllLinesHeading" tabindex="-1" id="'+prefix+'AllLines"><h3 id="'+prefix+'AllLinesHeading">Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.</p><div id="'+prefix+'AllLinesRows">'+(rows.length?'':'<p class="muted">Brak aktualnych typów spełniających filtr.</p>')+'</div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></div>';
+}
+function nbcJumpToRank(prefix='nbc'){
+ const list=$(prefix+'AllLines');if(!list)return;
+ list.focus({preventScroll:true});list.scrollIntoView({block:'start',behavior:'smooth'});
 }
 function nbcRankPage(rows,shown,minimum,now,prefix='nbc'){
  const box=$(prefix+'AllLinesRows'),button=$(prefix+'AllMore');if(!box||!button)return shown;
@@ -235,7 +243,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
    const matches=new Set(fresh.map(c=>String(c.fixture.id))).size,rangeLabel=config.dates.length>1?config.dates[0]+' – '+config.dates.at(-1):config.date;
    const coverage='<p class="muted">'+matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem.</p>';
    if(running){$('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,true)+coverage+'<p class="muted">Trwa skanowanie. Zestawy pojawią się po zakończeniu pobierania.</p></div>';return;}
-   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running)+coverage+nbcAllLinesJump(fresh)+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+'</div>';
    }).join('')+'</div>'+nbcAllLinesSummary(fresh,config.hit)+'<p class="muted">Przykłady statystyczne, nie gwarancje wyniku. Kadra ESPN nie potwierdza udziału zawodnika w meczu. Trafienia historyczne nie są gwarancją przyszłego wyniku. Kursy przedmeczowe wygasają po 3 minutach; odśwież je, aby ponownie sprawdzić dostępność.</p></div>';
@@ -273,7 +281,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  function invalidate(){if(!running){config=null;games=[];details.clear();openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
  for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
  for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();};
- $('nbcCards').addEventListener('click',e=>{if(e.target.closest('#nbcAllMore')&&config){showMoreLines();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
+ $('nbcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank();return;}if(e.target.closest('#nbcAllMore')&&config){showMoreLines();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
  $('nbcStat').onchange=render;$('nbcMatch').onchange=render;
  $('nbcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,180);};
  root.addEventListener('click',e=>{const b=e.target.closest('button[data-nbc-mode]');if(!b)return;mode=b.dataset.nbcMode;for(const x of root.querySelectorAll('button[data-nbc-mode]'))x.setAttribute('aria-pressed',String(x.dataset.nbcMode===mode));render();});
