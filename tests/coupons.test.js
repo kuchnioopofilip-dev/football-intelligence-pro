@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const ctx=vm.createContext({$:()=>null,archiveDateShift:(day,offset)=>{const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)},sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
+const ctx=vm.createContext({esc:s=>String(s),$:()=>null,archiveDateShift:(day,offset)=>{const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)},sbName:s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()});
 for(const f of ['coupon_tools.js','nba_coupons.js','football_coupons.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
 const now=Date.now(),kickoff=Math.floor(now/1000)+3600;
 const date=new Date(now).toISOString();
@@ -227,3 +227,14 @@ test('ranking is a visible region, not an app-view section hidden by global CSS'
   assert.ok(ctx.nbcAllLinesJump([],prefix).includes('aria-controls="'+prefix+'AllLines"'));
  }
 });
+
+ test('ranking search spans the complete list, preserves order and supports Polish names and stat labels',()=>{
+ const base={fixture:{...nbaFixture,home:'Łódź',away:'Away'},stat:'PTS',threshold:10,odds:2,n:10,hits:10,player:'Nikola Jokić'};
+ const rows=[base,{...base,player:'Other',hits:9},{...base,player:'Nikola Jokić',hits:8,stat:'REB'}];
+ assert.deepEqual(Array.from(ctx.nbcRankMatches(rows,'jokic punkty'),r=>r.hits),[10]);
+ assert.deepEqual(Array.from(ctx.nbcRankMatches(rows,'lodz'),r=>r.hits),[10,9,8]);
+ assert.equal(ctx.nbcRankMatches(rows,'unknown').length,0);
+ assert.equal(ctx.nbcRankMatches(rows,''),rows);
+ const football={...base,player:null,stat:'corners',label:'Powyżej 8,5 rzutów rożnych'};
+ assert.equal(ctx.nbcRankMatches([football],'rożnych').length,1);
+ });

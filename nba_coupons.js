@@ -136,8 +136,24 @@ function nbcAllEligible(rows,minimum,now,keepLast=false){
 function nbcAllLinesJump(rows,prefix='nbc'){
  return '<button type="button" class="nbc-rank-jump primary" data-rank-jump aria-controls="'+prefix+'AllLines">Zobacz wszystkie typy ('+rows.length+') ↓</button>';
 }
+// A local search changes only the ranking display, never the statistical filter or coupons.
+const fiRankQueries={nbc:'',fc:''};
+function nbcRankMatches(rows,query){
+ const tokens=nbcNorm(query).split(' ').filter(Boolean);
+ if(!tokens.length)return rows;
+ return rows.filter(c=>{const haystack=nbcNorm([c.label,c.player,c.team,c.market,c.selection,c.stat,nbcLabel[c.stat],nbcStatName[c.stat],c.fixture.home,c.fixture.away,c.label||nbcLegName(c)].join(' '));return tokens.every(t=>haystack.includes(t));});
+}
+function nbcRankFocus(prefix){const active=document.activeElement;return active?.id===prefix+'RankSearch'?{start:active.selectionStart,end:active.selectionEnd}:null;}
+function nbcRankRestoreFocus(prefix,saved){const input=$(prefix+'RankSearch');if(saved&&input){input.focus({preventScroll:true});input.setSelectionRange(saved.start,saved.end);}}
 function nbcAllLinesSummary(rows,minimum,prefix='nbc',keepLast=false){
- return '<div class="nbc-all-lines" role="region" aria-labelledby="'+prefix+'AllLinesHeading" tabindex="-1" id="'+prefix+'AllLines"><h3 id="'+prefix+'AllLinesHeading">Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.'+(keepLast?' Kursy niepotwierdzone pozostają na liście jako ostatni odczyt.':'')+'</p><div id="'+prefix+'AllLinesRows">'+(rows.length?'':'<p class="muted">Brak typów spełniających filtr.</p>')+'</div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></div>';
+ return '<div class="nbc-all-lines" role="region" aria-labelledby="'+prefix+'AllLinesHeading" tabindex="-1" id="'+prefix+'AllLines"><h3 id="'+prefix+'AllLinesHeading">Wszystkie typy od '+Math.round(minimum*100)+'% ('+rows.length+')</h3><p class="muted">Od najwyższej trafialności historycznej do wybranego minimum.'+(keepLast?' Kursy niepotwierdzone pozostają na liście jako ostatni odczyt.':'')+'</p><div class="fi-rank-search"><label for="'+prefix+'RankSearch">Szukaj na liście typów</label><input id="'+prefix+'RankSearch" type="search" value="'+esc(fiRankQueries[prefix]||'')+'" placeholder="Zawodnik, drużyna, statystyka" autocomplete="off" aria-controls="'+prefix+'AllLinesRows"></div><p id="'+prefix+'RankCount" class="muted fi-rank-count" role="status"></p><div id="'+prefix+'AllLinesRows"></div><button id="'+prefix+'AllMore" type="button" class="ct-link" hidden>Pokaż kolejne</button></div>';
+}
+function nbcRankPageForQuery(rows,shown,minimum,now,prefix,keepLast=false){
+ const filtered=nbcRankMatches(rows,fiRankQueries[prefix]);
+ const box=$(prefix+'AllLinesRows'),count=$(prefix+'RankCount');
+ if(shown===0&&box){box.innerHTML='';if(!filtered.length)box.innerHTML='<p class="muted">'+(rows.length?'Brak wyników wyszukiwania. Wyczyść pole, aby wrócić do pełnej listy.':'Brak typów spełniających filtr.')+'</p>';}
+ if(count)count.textContent=fiRankQueries[prefix]?filtered.length+' z '+rows.length+' typów':'Dostępne typy: '+rows.length;
+ return nbcRankPage(filtered,shown,minimum,now,prefix,keepLast);
 }
 function nbcJumpToRank(prefix='nbc'){
  const list=$(prefix+'AllLines');if(!list)return;
@@ -246,17 +262,19 @@ function nbcGroupOffer(offer,stat='all',search=''){
   if(fingerprint!==ticketCache){
    // Preserve pagination and the visible row across expiration/refresh.
    const oldRows=[...$('nbcCards').querySelectorAll('[data-rank-key]')],anchor=oldRows.find(el=>el.getBoundingClientRect().bottom>80&&el.getBoundingClientRect().top<innerHeight),anchorKey=anchor?.dataset.rankKey,anchorTop=anchor?.getBoundingClientRect().top;
-   const count=Math.max(40,allShown,anchorKey?(saved.findIndex(c=>nbcRankKey(c)===anchorKey)+1):0);
+   const focus=nbcRankFocus('nbc'),filtered=nbcRankMatches(saved,fiRankQueries.nbc);
+   const count=Math.max(40,allShown,anchorKey?(filtered.findIndex(c=>nbcRankKey(c)===anchorKey)+1):0);
    ticketCache=fingerprint;lastLegs=[];allLines=saved;allShown=0;ctHistoryReset('nbcCards');
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'}];
    const matches=new Set(fresh.map(c=>String(c.fixture.id))).size,rangeLabel=config.dates.length>1?config.dates[0]+' – '+config.dates.at(-1):config.date;
    const coverage='<p class="muted">'+matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem. '+fresh.length+' aktualnych · '+(saved.length-fresh.length)+' ostatnich odczytów.</p>';
-   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+coverage+nbcAllLinesJump(saved)+'<h2>Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+coverage+nbcAllLinesJump(saved)+'<h2 id="nbcSets">Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+'</div>';
    }).join('')+'</div>'+nbcAllLinesSummary(saved,config.hit,'nbc',true)+'<p class="muted">Trafienia historyczne nie są gwarancją wyniku. Kursy wymagają ponownego potwierdzenia po 3 minutach. Statystyki pozostają widoczne; tylko aktualne kursy trafiają do zestawów. Oferta odświeża się podczas przeglądania.</p></div>';
-   while(allShown<Math.min(count,allLines.length))showMoreLines();
-   if(!allLines.length)showMoreLines();
+   while(allShown<Math.min(count,filtered.length))showMoreLines();
+   if(!filtered.length)showMoreLines();
+   nbcRankRestoreFocus('nbc',focus);
    if(anchorKey){const replacement=[...$('nbcCards').querySelectorAll('[data-rank-key]')].find(el=>el.dataset.rankKey===anchorKey);if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-anchorTop);}
   }
   if(!running)ctRecord('nba',lastLegs,config);
@@ -282,7 +300,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
    return '<details class="nbc-match" data-nbc-match="'+esc(id)+'" '+(expanded?'open':'')+'><summary><span class="nbc-match-title">'+esc(f.home)+' – '+esc(f.away)+'</span><span class="nbc-match-meta">'+esc(f.date)+' · '+esc(f.time)+' czasu PL · '+'Przed meczem'+'</span><span class="nbc-counts"><span class="nbc-chip '+(active?'good':'old')+'">'+count+' kursów '+(active?'aktywnych':count?'zapisanych':'')+'</span><span class="nbc-chip">'+(offer?.markets?.length||0)+' rynków</span><span class="nbc-chip">'+(item.verified||[]).filter(c=>filter(c)&&ctPass(c,config.hit)&&nbcFresh(c,now)).length+' typów z filtrem</span></span></summary><div class="nbc-match-content">'+(item.offerStatus?'<p class="nbc-time">'+esc(item.offerStatus)+'</p>':'')+content+'</div></details>';
   }).join('')||'<p class="muted">Brak meczów przed rozpoczęciem w wybranym dniu.</p>';
  }
- function showMoreLines(){allShown=nbcRankPage(allLines,allShown,config.hit,Date.now(),'nbc',true);}
+ function showMoreLines(){allShown=nbcRankPageForQuery(allLines,allShown,config.hit,Date.now(),'nbc',true);}
  function updateItem(f){
   const item=get(f);if(!item?.analysis)return;
   const now=Date.now(),offer=item.offer,at=Date.parse(offer?.fetchedAt);
@@ -313,9 +331,10 @@ function nbcGroupOffer(offer,stat='all',search=''){
    allShown=Math.min(1000,Math.max(0,Number(snapshot.shown)||0));setBusy(false);finishStatus();render();
   }catch{config=null;games=[];details.clear();clearScanCache();}
  }
- function invalidate(){if(!running){seq++;config=null;games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
+ function invalidate(){if(!running){fiRankQueries.nbc='';seq++;config=null;games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
  for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
  for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();saveScan();};
+ $('nbcCards').addEventListener('input',e=>{if(e.target.id!=='nbcRankSearch'||!config)return;fiRankQueries.nbc=e.target.value;allShown=0;showMoreLines();});
  $('nbcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank();return;}if(e.target.closest('#nbcAllMore')&&config){showMoreLines();saveScan();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('nbcMin').value=b.dataset.ctHit;$('nbcMin').onchange();});
  $('nbcStat').onchange=()=>{render();saveScan();};$('nbcMatch').onchange=render;
  $('nbcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,180);};
