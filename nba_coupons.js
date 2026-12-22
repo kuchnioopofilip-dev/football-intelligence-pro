@@ -134,16 +134,19 @@ function nbcLongPreferred(eligible,target,now,minimum){
   return {...nbcBuildLong(grouped,target),maxOdds:max};
  }
  // An unreachable target is NOT a reason to default to minimum-hit legs.
- // Use the next available ten-point step per fixture to establish a real
- // alternative total, then raise individual hit rates across the whole pool.
- // Keep all distinct games and report the genuine maximum separately.
- const nextFloor=Math.min(1,(Math.floor(minimum*10+1e-8)+1)/10);
- let mixedGoal=1;
- for(const g of grouped.values()){
-  const better=g.filter(c=>ctPass(c,nextFloor));
-  mixedGoal*=Math.max(...(better.length?better:g).map(c=>c.odds));
+ // Raise the historical floor by one UI step independently for every game
+ // that has such quotes. Keep minimum-hit lines only in games where no
+ // higher tier is available. The next step establishes an attainable
+ // reference total, leaving room for individual 80/90/100% upgrades.
+ const nextFloor=Math.min(1,(Math.floor(minimum*10+1e-8)+1)/10),followingFloor=Math.min(1,nextFloor+.1);
+ const stronger=new Map();let mixedGoal=1;
+ for(const [id,g] of grouped){
+  const better=g.filter(c=>ctPass(c,nextFloor)),pool=better.length?better:g;
+  stronger.set(id,pool);
+  const further=pool.filter(c=>ctPass(c,followingFloor));
+  mixedGoal*=Math.max(...(further.length?further:pool).map(c=>c.odds));
  }
- const b=nbcBuildLong(grouped,mixedGoal,true);
+ const b=nbcBuildLong(stronger,mixedGoal,true);
  return {...b,reached:false,maxOdds:max,preferred:true};
 }
 function nbcLongChoice(rows,now,minimum,choice='auto'){

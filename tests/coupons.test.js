@@ -189,7 +189,7 @@ test('Tasiemka prioritizes higher historical hits even when 100 is impossible; m
  const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
  const rows=[make('a',3,6),make('a',2,7),make('a',1.5,9),make('b',3,6),make('b',2,8),make('c',3,6),make('c',2,7),make('c',1.5,10)];
  const best=ctx.nbcLongChoice(rows,now,.6,'auto');
- assert.equal(best.reached,false);assert.equal(best.maxOdds,27);assert.ok(best.legs.some(c=>c.hits>=8));assert.ok(best.legs.every(c=>c.hits>=6));
+ assert.equal(best.reached,false);assert.equal(best.maxOdds,27);assert.ok(best.legs.some(c=>c.hits>=8));assert.ok(best.legs.every(c=>c.hits>=7));
  assert.equal(new Set(best.legs.map(c=>c.fixture.id)).size,best.legs.length);
  assert.equal(ctx.nbcLongChoice(rows,now,.6,'60').odds,27);
  for(const tier of ['70','80','90','100']){const result=ctx.nbcLongChoice(rows,now,.6,tier);assert.ok(result.legs.every(c=>c.hits/c.n>=Number(tier)/100));}
@@ -205,4 +205,12 @@ test('Tasiemka 100+ improves individual hit rates while preserving attainable ta
  const low=[make('a',5,6),make('a',1.5,8),make('b',5,6),make('b',4,9),make('c',5,6)];
  const mixed=ctx.nbcBuildPreferred(low,100,now,.6);
  assert.equal(mixed.reached,true);assert.equal(mixed.odds,100);assert.ok(mixed.legs.some(c=>c.hits===9));
+});
+
+test('unreachable target never keeps a minimum-hit line when that game has a higher rung',()=>{
+ const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',2.67,6),make('a',2.1,7),make('a',1.8,8),make('a',1.4,10),make('b',3.3,6),make('b',2.5,7),make('b',2,8),make('b',1.6,9),make('c',2.47,6),make('c',2.1,7),make('c',1.6,8),make('d',1.3,6)];
+ const b=ctx.nbcLongChoice(rows,now,.6,'auto');assert.equal(b.reached,false);
+ assert.equal(b.legs.length,4);assert.ok(b.legs.filter(c=>c.fixture.id!=='d').every(c=>c.hits>=7));assert.equal(b.legs.find(c=>c.fixture.id==='d').hits,6);
+ assert.ok(b.legs.some(c=>c.hits>=8));assert.ok(b.maxOdds>b.odds);
 });
