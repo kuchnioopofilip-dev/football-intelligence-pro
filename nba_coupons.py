@@ -9,31 +9,31 @@ def team(s):
     k=sb.norm(s)
     return ALIASES.get(k,k)
 
-def catalogue(day):
+def catalogue(day, live=False):
     start=datetime.combine(day,datetime.min.time(),sb.WARSAW)
     fmt=lambda dt:dt.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
-    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=1)),'index':'active-prematch','sports':'4','includeOnly':'fixture'},90)
+    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=1)),'index':'active-live' if live else 'active-prematch','sports':'4','includeOnly':'fixture'},8 if live else 90)
     rows=data.get('events')
     if not isinstance(rows,list):raise sb.OddsError('Superbet NBA: brak terminarza.')
     return rows
 
-def match_fixture(f,rows,struct,now=None):
+def match_fixture(f,rows,struct,now=None,live=False):
     now=time.time() if now is None else now
     cats,tours=struct
     h,a=team(f.get('home')),team(f.get('away'))
     kick=f.get('kickoff')
-    if not h or not a or h==a or not isinstance(kick,(int,float)) or kick<=now:return None
+    if not h or not a or h==a or not isinstance(kick,(int,float)) or (not live and kick<=now) or (live and kick>now):return None
     matches=[]
     for r in rows:
         if not isinstance(r,dict) or not isinstance(r.get('fixture'),dict):continue
         v=r['fixture'];start=sb.timestamp(v.get('utc_date'))
-        if str(v.get('sport_id'))!='4' or start is None or start<=now or abs(start-kick)>600:continue
+        if str(v.get('sport_id'))!='4' or start is None or (not live and start<=now) or abs(start-kick)>600:continue
         ms=v.get('unix_date_millis')
         if not isinstance(ms,(int,float)) or abs(ms/1000-start)>1:continue
         if tours.get(str(v.get('tournament_id'))) not in ('usa nba','usa nba cup'):continue
         if tuple(map(team,sb.sides(r)))!=(h,a):continue
         if type(r.get('event_id')) is not int or r['event_id']<=0:continue
-        if (v.get('offer_state_status') or {}).get('1')!=1:continue
+        if (v.get('offer_state_status') or {}).get('2' if live else '1')!=1:continue
         matches.append(r)
     return matches[0] if len(matches)==1 else None
 
@@ -71,13 +71,13 @@ def title_market(raw):
         if key and 1<=n<=100:return key,n
     return None
 
-def active_price(quote):
+def active_price(quote, state=1):
     if not isinstance(quote,dict):return False
     meta=quote.get('metadata') or {}
     price=quote.get('price')
-    return isinstance(meta,dict) and quote.get('status')==1 and quote.get('display') is True and meta.get('offer_state_id')==1 and type(price) in (int,float) and math.isfinite(price) and 1<price<=10000
+    return isinstance(meta,dict) and quote.get('status')==1 and quote.get('display') is True and meta.get('offer_state_id')==state and type(price) in (int,float) and math.isfinite(price) and 1<price<=10000
 
-def all_prices(row):
+def all_prices(row, state=1):
     """Expose the real unfiltered public offer, not just model-compatible
     player overs. Unrecognized selections remain raw and never enter AKO."""
     groups=[]
@@ -87,7 +87,7 @@ def all_prices(row):
         if not name:continue
         odds=[]
         for q in market.get('odds') or []:
-            if not active_price(q):continue
+            if not active_price(q,state):continue
             md=q.get('metadata') or {};sp=md.get('specifiers') or {}
             if not isinstance(sp,dict):sp={}
             selection=str(md.get('name') or '').strip()
@@ -102,7 +102,7 @@ def all_prices(row):
             groups.append({'id':str(market.get('id') or ''),'name':name,'stat':recognized[0] if recognized else None,'odds':odds})
     return groups
 
-def parse_prices(row):
+def parse_prices(row,state=1):
     out=[]
     for market in row.get('markets') or []:
         if not isinstance(market,dict):continue
@@ -110,10 +110,10 @@ def parse_prices(row):
         if not spec:continue
         key,threshold=spec
         for quote in market.get('odds') or []:
-            if not active_price(quote):continue
+            if not active_price(quote,state):continue
             meta=quote.get('metadata') or {};sp=meta.get('specifiers') or {}
             price=quote.get('price')
-            if quote.get('status')!=1 or quote.get('display') is not True or meta.get('offer_state_id')!=1:continue
+            if quote.get('status')!=1 or quote.get('display') is not True or meta.get('offer_state_id')!=state:continue
             if type(price) not in (int,float) or not math.isfinite(price) or not 1<price<=10000:continue
             if meta.get('boost') or meta.get('is_boosted') or meta.get('price_boost') or not isinstance(sp,dict):continue
             # Explicit player name from specifier; selection must agree.
@@ -156,16 +156,17 @@ def parse_prices(row):
 
 def quotes(f,day,diagnostic=False):
     def missing(reason):return {'matched':False,'reason':reason,'quotes':[],'markets':[],'offerCount':0,'provider':sb.PROVIDER}
-    if f.get('finished') or f.get('kickoff',0)<=time.time():return missing('Mecz już rozpoczęty.')
-    struct=sb.structure(); ext=match_fixture(f,catalogue(day),struct)
-    if not ext:return missing('Brak jednoznacznego meczu w ofercie Superbet NBA.')
-    data,at=sb.request('v3/pl-PL/events',{'events':str(ext['event_id']),'includeOnly':'fixture,markets'},90)
+    if f.get('finished'):return missing('Mecz zakończony.')
+    live=f.get('kickoff',0)<=time.time()
+    struct=sb.structure(); ext=match_fixture(f,catalogue(day,live),struct,live=live)
+    if not ext:return missing('Brak aktywnej oferty LIVE Superbet.' if live else 'Brak jednoznacznego meczu w ofercie Superbet NBA.')
+    data,at=sb.request('v3/pl-PL/events',{'events':str(ext['event_id']),'includeOnly':'fixture,markets'},5 if live else 90)
     rows=data.get('events')
     if not isinstance(rows,list):raise sb.OddsError('Superbet NBA: brak prawidłowych kursów.')
-    match=match_fixture(f,rows,struct)
+    match=match_fixture(f,rows,struct,live=live)
     if not match or match['event_id']!=ext['event_id']:return missing('Odświeżona oferta nie potwierdziła meczu.')
-    prices=parse_prices(match)
-    groups=all_prices(match)
+    prices=parse_prices(match,2 if live else 1)
+    groups=all_prices(match,2 if live else 1)
     total=sum(len(m['odds']) for m in groups)
     if diagnostic:
         names=[(m.get('id'),str(m.get('name',''))[:100]) for m in match.get('markets') or [] if isinstance(m,dict) and re.search(r'zawodnik|gracz|punkt|zbi[oó]r|asyst',str(m.get('name','')),re.I)]
@@ -180,7 +181,7 @@ def quotes(f,day,diagnostic=False):
                     if len(samples)>=8:break
             print('NBA Superbet format sample: '+str(samples),flush=True)
     return {'matched':True,'reason':'' if prices else 'Brak rozpoznanych aktywnych rynków zawodników.','quotes':prices,'markets':groups,'offerCount':total,
-            'provider':sb.PROVIDER,'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),
+            'provider':sb.PROVIDER,'live':live,'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),
             'marketCount':len(match.get('markets') or [])}
 
 
