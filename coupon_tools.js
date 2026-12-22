@@ -11,6 +11,21 @@ function ctSample(rows,n,evaluate,filter=ctDefault,player=false,side='home'){
  if(valid.length<Math.max(Math.min(n,5),Math.ceil(n*filter.coverage/100)))return null;
  return {n:valid.length,requested:n,hits:valid.filter(r=>r.hit).length,observations};
 }
+// Keep the full set of verified lines available for the threshold summary.
+function ctPass(row,min){return Number.isFinite(row.hits)&&Number.isFinite(row.n)&&row.n>0&&row.hits/row.n+1e-10>=min;}
+function ctHitSummary(rows,selected){
+ const tiers=[...new Set([Math.round(selected*100),70,80,90,100])].sort((a,b)=>a-b);
+ return tiers.map(pct=>{
+  const matching=rows.filter(r=>ctPass(r,pct/100));
+  return {pct,count:matching.length,matches:new Set(matching.map(r=>(r.fixture.leagueId||'')+':'+r.fixture.id)).size};
+ });
+}
+function ctHitPanel(rows,selected,loading){
+ const picked=rows.filter(r=>ctPass(r,selected));
+ return '<div class="ct-coverage"><h3>Dostępne linie według trafień historycznych</h3><p class="muted">'+(loading?'Analiza w toku — na razie ': '')+picked.length+' z '+rows.length+' zweryfikowanych linii spełnia ustawione minimum. Dotknij procentu, aby zmienić filtr.</p><div class="ct-coverage-grid">'+ctHitSummary(rows,selected).map(t=>'<button type="button" class="ct-coverage-tile" data-ct-hit="'+t.pct+'" aria-pressed="'+(t.pct===Math.round(selected*100))+'" '+(loading?'disabled':'')+'><span>'+t.pct+'%+</span><strong>'+t.count+'</strong><small>'+t.matches+' meczów</small></button>').join('')+'</div><small>Liczby dotyczą aktywnych kursów i wybranych filtrów historii. Wyższe progi zawierają mniej lub tyle samo linii.</small></div>';
+}
+function ctLegFloor(legs){return legs.length?Math.min(...legs.map(r=>r.hits/r.n)):0;}
+function ctTicketFloor(b){return '<p class="ct-ticket-floor">Najniższa trafialność historyczna w zestawie: <strong>'+Math.round(ctLegFloor(b.legs)*100)+'%</strong></p>';}
 function ctControls(prefix,sport){
  const opts=(a)=>a.map(v=>'<option value="'+v+'">'+v+' min</option>').join('');
  return '<details class="ct-filter"><summary>Filtry zaawansowane</summary><div class="grid"><div><label>Miejsce występów</label><select id="'+prefix+'Venue"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option><option value="same">Jak w nadchodzącym meczu</option></select></div><div><label>Minimum minut zawodnika</label><select id="'+prefix+'Minutes"><option value="0">Bez ograniczeń</option>'+opts(sport==='nba'?[10,20,25,30,35]:[15,30,45,60,75])+'</select></div><div><label>Pokrycie danych</label><select id="'+prefix+'Coverage"><option value="100">100% — pełna próba</option><option value="80">80% — dopuszczaj braki</option></select></div></div><small>Filtry minut dotyczą tylko zawodników. Brak danych nie jest zerem. Zmiana filtrów wymaga ponownego pobrania historii.</small></details><button class="ct-link" type="button" data-fi-go="couponTracker">Moja skuteczność →</button>';

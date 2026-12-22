@@ -126,3 +126,25 @@ test('settlement requires exact finished fixture and observed player stat',()=>{
  assert.equal(ctx.ctSettle(fb,result).status,'won');
  assert.equal(ctx.ctSettle(fb,{...result,fixture:{...result.fixture,ht:null}}),null);
 });
+test('threshold summary counts all verified lines, not just displayed coupon legs',()=>{
+ const make=(id,hits,n=10)=>({fixture:{...nbaFixture,id},hits,n});
+ const rows=[make('a',6),make('a',7),make('b',8),make('c',9),make('d',10),make('e',2,3)];
+ const counts=ctx.ctHitSummary(rows,.6);
+ assert.deepEqual(Array.from(counts,t=>[t.pct,t.count,t.matches]),[[60,6,5],[70,4,4],[80,3,3],[90,2,2],[100,1,1]]);
+ assert.equal(ctx.ctPass(make('x',2,3),.7),false);
+});
+test('prefer higher hit-rate tiers when a target is achievable, preserve target fallback',()=>{
+ const make=(id,odds,hits)=>({fixture:{...nbaFixture,id},odds,hits,n:10,p:(hits+1)/12,offerKickoff:kickoff,fetchedAt:date});
+ const rows=[make('a',2,6),make('a',1.98,9),make('b',3,6),make('b',3.09,8)];
+ assert.equal(ctx.nbcBuildPreferred(rows,2,now,.6).legs[0].hits,9);
+ assert.equal(ctx.nbcBuildPreferred(rows,3,now,.6).legs[0].hits,8);
+ assert.equal(ctx.nbcBuildPreferred(rows,3,now,.9).legs[0].hits,9);
+ const long=[make('a',6,6),make('b',6,6),make('c',6,6),make('a',5,7),make('b',5,7),make('c',4,7)];
+ const enough=ctx.nbcBuildPreferred(long,100,now,.6);
+ assert.equal(enough.reached,true);assert.ok(enough.legs.every(c=>c.hits===7));assert.equal(enough.odds,100);
+ const short=ctx.nbcBuildPreferred(rows,100,now,.6);
+ assert.equal(short.reached,false);assert.equal(short.odds,2*3.09);
+ const stricter=ctx.nbcBuildPreferred(rows,100,now,.8);
+ assert.ok(stricter.legs.every(c=>c.hits>=8));
+ assert.equal(ctx.nbcBuildPreferred(rows,100,now,1),null);
+});
