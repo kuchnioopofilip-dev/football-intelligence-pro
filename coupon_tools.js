@@ -13,6 +13,28 @@ function ctSample(rows,n,evaluate,filter=ctDefault,player=false,side='home'){
 }
 // Keep the full set of verified lines available for the threshold summary.
 function ctPass(row,min){return Number.isFinite(row.hits)&&Number.isFinite(row.n)&&row.n>0&&row.hits/row.n+1e-10>=min;}
+// Odds are a separate inclusive floor; never discard the unfiltered scan.
+function ctParseOdds(value){
+ const raw=String(value??'').trim();
+ if(!/^\d+(?:[.,]\d{1,2})?$/.test(raw))return null;
+ const n=Number(raw.replace(',','.'));
+ return Number.isFinite(n)&&n>=1?n:null;
+}
+function ctPassOdds(row,minimum){return Number.isFinite(minimum)&&Number.isFinite(row.odds)&&row.odds>=minimum;}
+function ctOddsLabel(minimum){return Number.isFinite(minimum)?minimum.toFixed(2).replace('.',','):'—';}
+function ctOddsControl(prefix){
+ return '<div><label for="'+prefix+'MinOdds">Minimalny kurs typu</label><input id="'+prefix+'MinOdds" type="text" inputmode="decimal" value="1,00" placeholder="np. 1,70" aria-describedby="'+prefix+'OddsHint" autocomplete="off"><small id="'+prefix+'OddsHint" role="status">Od 1,00 · razem z minimum trafień.</small></div>';
+}
+function ctReadOdds(prefix){
+ const input=$(prefix+'MinOdds'),n=ctParseOdds(input.value);
+ $(prefix+'OddsHint').textContent=n===null?'Podaj poprawny kurs od 1,00 (np. 1,70).':'Kurs '+ctOddsLabel(n)+' lub wyższy oraz wybrane minimum trafień.';
+ return n;
+}
+function ctRestoreOdds(prefix,value=1){
+ const n=value===null?null:ctParseOdds(value);
+ $(prefix+'MinOdds').value=n===null?'':ctOddsLabel(n);
+ return ctReadOdds(prefix);
+}
 function ctHitSummary(rows){
  const tiers=[10,20,30,40,50,60,70,80,90,100];
  return tiers.map(pct=>{

@@ -66,3 +66,26 @@ test('football updates quotes before expiration without downloading history agai
  assert.equal(initial.calls.offers,2);assert.equal(initial.calls.history,1);assert.match(initial.$('fcCards').innerHTML,/Wszystkie typy od 60% \(2\)/);
  assert.doesNotMatch(initial.$('fcAllLinesRows').innerHTML,/kurs nieaktualny/);
 });
+
+test('football applies both thresholds to ranking, coupon sets and match navigator, and restores them on reload',async()=>{
+ const clock={now:start},session=new Map(),v=view(clock,session);
+ await v.$('fcStart').onclick();
+ v.$('fcMinOdds').value='2,10';v.$('fcMinOdds').oninput();
+ assert.match(v.$('fcCards').innerHTML,/Wszystkie typy od 60% \(1\)/);
+ assert.match(v.$('fcAllLinesRows').innerHTML,/2,10/);
+ assert.doesNotMatch(v.$('fcCandidates').innerHTML,/Liczba goli/);
+ v.$('fcMin').value='100';v.$('fcMin').onchange();
+ assert.match(v.$('fcCards').innerHTML,/Wszystkie typy od 100% \(1\)/);
+ v.$('fcMinOdds').value='2.11';v.$('fcMinOdds').onchange();
+ assert.match(v.$('fcCards').innerHTML,/Wszystkie typy od 100% \(0\)/);
+ assert.doesNotMatch(v.$('fcCards').innerHTML,/class="nbc-odds"/);
+ assert.doesNotMatch(v.$('fcCandidates').innerHTML,/data-fc-leg=/);
+ const restored=view(clock,session);
+ assert.equal(restored.$('fcMinOdds').value,'2,11');
+ assert.match(restored.$('fcCards').innerHTML,/Wszystkie typy od 100% \(0\)/);
+ restored.$('fcMinOdds').value='1,00';restored.$('fcMinOdds').onchange();
+ assert.match(restored.$('fcCards').innerHTML,/Wszystkie typy od 100% \(1\)/);
+ restored.$('fcMin').value='80';restored.$('fcMin').onchange();
+ assert.match(restored.$('fcCards').innerHTML,/Wszystkie typy od 80% \(2\)/);
+ assert.equal(v.calls.history,1);assert.equal(v.calls.offers,1);assert.equal(restored.calls.history,0);assert.equal(restored.calls.offers,0);
+});
