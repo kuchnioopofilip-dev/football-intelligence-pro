@@ -50,7 +50,7 @@ function ctLegFloor(legs){return legs.length?Math.min(...legs.map(r=>r.hits/r.n)
 function ctTicketFloor(b){return '<p class="ct-ticket-floor">Najniższa trafialność historyczna w zestawie: <strong>'+Math.round(ctLegFloor(b.legs)*100)+'%</strong></p>';}
 function ctControls(prefix,sport){
  const opts=(a)=>a.map(v=>'<option value="'+v+'">'+v+' min</option>').join('');
- return '<details class="ct-filter"><summary>Filtry zaawansowane</summary><div class="grid"><div><label>Miejsce występów</label><select id="'+prefix+'Venue"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option><option value="same">Jak w nadchodzącym meczu</option></select></div><div><label>Minimum minut zawodnika</label><select id="'+prefix+'Minutes"><option value="0">Bez ograniczeń</option>'+opts(sport==='nba'?[10,20,25,30,35]:[15,30,45,60,75])+'</select></div><div><label>Pokrycie danych</label><select id="'+prefix+'Coverage"><option value="100">100% — pełna próba</option><option value="80">80% — dopuszczaj braki</option></select></div></div><small>Filtry minut dotyczą tylko zawodników. Brak danych nie jest zerem. Zmiana filtrów wymaga ponownego pobrania historii.</small></details><button class="ct-link" type="button" data-fi-go="couponTracker">Moja skuteczność →</button>';
+ return '<details class="ct-filter"><summary>Filtry zaawansowane</summary><div class="grid"><div><label>Miejsce występów</label><select id="'+prefix+'Venue"><option value="all">Wszystkie</option><option value="H">U siebie</option><option value="A">Na wyjeździe</option><option value="same">Jak w nadchodzącym meczu</option></select></div><div><label>Minimum minut zawodnika</label><select id="'+prefix+'Minutes"><option value="0">Bez ograniczeń</option>'+opts(sport==='nba'?[10,20,25,30,35]:sport==='hockey'?[5,10,15,20,25]:[15,30,45,60,75])+'</select></div><div><label>Pokrycie danych</label><select id="'+prefix+'Coverage"><option value="100">100% — pełna próba</option><option value="80">80% — dopuszczaj braki</option></select></div></div><small>Filtry minut dotyczą tylko zawodników. Brak danych nie jest zerem. Zmiana filtrów wymaga ponownego pobrania historii.</small></details><button class="ct-link" type="button" data-fi-go="couponTracker">Moja skuteczność →</button>';
 }
 function ctRead(prefix){return {venue:$(prefix+'Venue').value,minutes:Number($(prefix+'Minutes').value),coverage:Number($(prefix+'Coverage').value)};}
 function ctDepth(n,f){return Math.min(60,Math.max(20,n*(f.venue==='all'?1:2)+(f.minutes?15:5)));}
@@ -106,6 +106,9 @@ function ctSettle(r,out){
   }else{
    value=stats[r.market.slice(7)];hit=fcLineHit(value,{side:r.side,line:r.threshold});
   }
+ }else if(r.sport==='hockey'){
+  const q={market:r.market,side:r.side,line:r.threshold};
+  const e=hcTeamEval({own:out.stats?.home,opp:out.stats?.away},q,'home');hit=e.hit;value=e.value;
  }else if(r.sport==='football'){
   const own={...out.stats?.home},opp={...out.stats?.away};
   if(f.score?.length===2){own.Goals=f.score[0];opp.Goals=f.score[1];}
@@ -117,27 +120,27 @@ function ctSettle(r,out){
 }
 (function(){
  const root=$('couponTracker');if(!root)return;
- root.innerHTML='<div class="card ct-hero"><h2>Skuteczność typów</h2><p class="muted">Automatyczny rejestr unikalnych typów z wygenerowanych kuponów, zapisanych przed meczem. Wyniki porównujemy z końcowymi statystykami ESPN.</p><div id="ctMetrics" class="ct-metrics"></div><div class="actions"><button id="ctCheck" class="primary" type="button">Sprawdź wyniki</button><button id="ctExport" type="button">Eksport JSON</button></div><p id="ctStatus" role="status" class="muted"></p><small>Historia tylko na tym urządzeniu. Weryfikacja podczas otwarcia aplikacji. Brak danych, niepotwierdzony występ lub nieukończony mecz pozostają nierozliczone.</small></div><div class="card"><h3>Według statystyki</h3><div id="ctGroups"></div></div><div class="card"><h3>Historia</h3><div class="grid"><div><label>Sport</label><select id="ctSport"><option value="all">Wszystkie</option><option value="nba">NBA</option><option value="football">Piłka nożna</option></select></div><div><label>Wynik</label><select id="ctState"><option value="all">Wszystkie</option><option value="won">Trafione</option><option value="lost">Nietrafione</option><option value="pending">Nierozliczone</option></select></div></div><div id="ctList"></div><button id="ctMore" type="button">Pokaż więcej</button></div>';
+ root.innerHTML='<div class="card ct-hero"><h2>Skuteczność typów</h2><p class="muted">Automatyczny rejestr unikalnych typów z wygenerowanych kuponów, zapisanych przed meczem. Wyniki porównujemy z końcowymi statystykami źródeł ligowych.</p><div id="ctMetrics" class="ct-metrics"></div><div class="actions"><button id="ctCheck" class="primary" type="button">Sprawdź wyniki</button><button id="ctExport" type="button">Eksport JSON</button></div><p id="ctStatus" role="status" class="muted"></p><small>Historia tylko na tym urządzeniu. Weryfikacja podczas otwarcia aplikacji. Brak danych, niepotwierdzony występ lub nieukończony mecz pozostają nierozliczone.</small></div><div class="card"><h3>Według statystyki</h3><div id="ctGroups"></div></div><div class="card"><h3>Historia</h3><div class="grid"><div><label>Sport</label><select id="ctSport"><option value="all">Wszystkie</option><option value="nba">NBA</option><option value="football">Piłka nożna</option><option value="hockey">Hokej</option></select></div><div><label>Wynik</label><select id="ctState"><option value="all">Wszystkie</option><option value="won">Trafione</option><option value="lost">Nietrafione</option><option value="pending">Nierozliczone</option></select></div></div><div id="ctList"></div><button id="ctMore" type="button">Pokaż więcej</button></div>';
  let busy=false,limit=40;
- const statLabel=r=>r.sport==='nba'?(nbcStatName[r.stat]||r.stat):(fcCategories[r.stat]||r.stat);
+ const statLabel=r=>r.sport==='nba'?(nbcStatName[r.stat]||r.stat):r.sport==='hockey'?(hcCategories[r.stat]||r.stat):(fcCategories[r.stat]||r.stat);
  function render(){
   const all=ctLoad().filter(r=>$('ctSport').value==='all'||r.sport===$('ctSport').value),won=all.filter(r=>r.status==='won').length,lost=all.filter(r=>r.status==='lost').length,pending=all.length-won-lost;
   $('ctMetrics').innerHTML=[['Skuteczność',won+lost?Math.round(won/(won+lost)*100)+'%':'—'],['Trafione',won],['Nietrafione',lost],['Nierozliczone',pending]].map(([l,v])=>'<div><small>'+l+'</small><strong>'+v+'</strong></div>').join('');
-  const groups=new Map();for(const r of all){const k=(r.sport==='nba'?'NBA · ':'Piłka · ')+statLabel(r),v=groups.get(k)||[0,0,0];v[r.status==='won'?0:r.status==='lost'?1:2]++;groups.set(k,v);}
+  const groups=new Map();for(const r of all){const k=(r.sport==='nba'?'NBA · ':r.sport==='hockey'?'Hokej · ':'Piłka · ')+statLabel(r),v=groups.get(k)||[0,0,0];v[r.status==='won'?0:r.status==='lost'?1:2]++;groups.set(k,v);}
   $('ctGroups').innerHTML=[...groups].map(([l,[w,b,p]])=>'<div class="ct-report-row"><strong>'+esc(l)+'</strong><span>'+(w+b?Math.round(w/(w+b)*100)+'%':'—')+' · '+w+'/'+(w+b)+' · '+p+' ocz.</span></div>').join('')||'<p class="muted">Brak zapisanych typów.</p>';
   const list=all.filter(r=>$('ctState').value==='all'||r.status===$('ctState').value).reverse();
   $('ctList').innerHTML=list.slice(0,limit).map(r=>'<div class="ct-report-row"><div><strong>'+esc(r.label)+'</strong><small>'+esc(r.fixture.date)+' · '+esc(r.fixture.home)+' – '+esc(r.fixture.away)+'</small><small>Historia '+r.hits+'/'+r.n+' · kurs '+r.odds.toFixed(2)+(r.actual!=null?' · wynik '+esc(r.actual):'')+'</small></div><span class="'+(r.status==='won'?'ct-good':r.status==='lost'?'ct-bad':'ct-muted')+'">'+(r.status==='won'?'Trafiony':r.status==='lost'?'Nietrafiony':'Oczekuje')+'</span></div>').join('')||'<p class="muted">Nie ma jeszcze typów w tej kategorii.</p>';
   $('ctMore').hidden=list.length<=limit;if(ctStorageError)$('ctStatus').textContent='Pamięć lokalna niedostępna lub pełna — wyeksportuj historię.';
  }
  async function check(){
-  if(busy||document.hidden||['nbcStop','fcStop'].some(id=>$(id)&&!$(id).disabled))return;busy=true;$('ctCheck').disabled=true;render();
+  if(busy||document.hidden||['nbcStop','fcStop','hcStop'].some(id=>$(id)&&!$(id).disabled))return;busy=true;$('ctCheck').disabled=true;render();
   try{
-   const pending=ctLoad().filter(r=>r.status==='pending'&&Date.now()>r.fixture.kickoff*1000+(r.sport==='nba'?3:2)*3600000);
+   const pending=ctLoad().filter(r=>r.status==='pending'&&Date.now()>r.fixture.kickoff*1000+(r.sport==='football'?2:3)*3600000);
    const groups=new Map();for(const r of pending){const k=[r.sport,r.fixture.leagueId,r.fixture.id].join('|');if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
    const due=[...groups.values()].sort((a,b)=>(a[0].lastAttempt||0)-(b[0].lastAttempt||0)).slice(0,15);
    for(const g of due){
     const r=g[0],f=r.fixture;let out=null;
-    try{out=await callApi(r.sport==='nba'?'nba/coupon-result':'football/coupon-result',{date:f.date,id:f.id,...(f.leagueId?{league:f.leagueId}:{})});}catch{}
+    try{out=await callApi(r.sport==='nba'?'nba/coupon-result':r.sport==='hockey'?'hockey/coupon-result':'football/coupon-result',{date:f.date,id:f.id,...(f.leagueId?{league:f.leagueId}:{}),...(r.sport==='hockey'?{home:f.home,away:f.away,homeId:f.homeId,awayId:f.awayId,kickoff:f.kickoff}:{})});}catch{}
     const current=ctLoad(),keys=new Set(g.map(x=>x.key));for(const row of current)if(row.status==='pending'&&keys.has(row.key)){row.lastAttempt=Date.now();const settled=ctSettle(row,out);if(settled)Object.assign(row,settled);}
     ctSave(current);
    }

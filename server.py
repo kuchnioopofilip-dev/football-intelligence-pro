@@ -14,6 +14,8 @@ import nba
 import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
+import hockey_data
+import hockey_coupons
 import app_auth
 import football_open_history as open_history
 from football_leagues import EXTRA_ESPN, EXTRA_LABELS, EXTRA_CUP_HISTORY
@@ -1185,13 +1187,13 @@ def html():
     s=s.replace('Wartości domyślne są przykładowe, nie stanowią aktualnej średniej żadnej ligi. Parametry nie były wytrenowane na danych historycznych. Brak automatycznej integracji API i backtestingu w wersji Lite.','<span id="modelDataStatus">Wybierz mecz i uruchom analizę. Średnie oraz udział xG są automatyczne.</span><br>Okres półtrwania 8 i regresja 3 to domyślne parametry modelu; ich zmiana jest opcjonalna. Nie są statystykami ESPN. Nie trzeba uzupełniać żadnych pól ręcznie.')
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
-    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="couponTracker"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony NBA</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="couponTracker">Skuteczność typów</button>',1)
-    s=s.replace("['Koszykówka',[['nba','◌']]]","['Koszykówka',[['nba','◌'],['nbaCoupons','▧']]]",1)
+    s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="hockeyCoupons"></section><section id="couponTracker"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
+    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony NBA</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="hockeyCoupons">Kupony hokejowe</button><button data-tab="couponTracker">Skuteczność typów</button>',1)
+    s=s.replace("['Koszykówka',[['nba','◌']]]","['Koszykówka',[['nba','◌'],['nbaCoupons','▧']]],['Hokej',[['hockeyCoupons','▧']]]",1)
     s=s.replace("['Piłka nożna',[['analysis','◉']", "['Piłka nożna',[['footballCoupons','▧'],['analysis','◉']",1)
     s=s.replace("['Modele i weryfikacja',[['models','▥']", "['Modele i weryfikacja',[['couponTracker','✓'],['models','▥']",1)
-    s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>NBA</span><strong>Kupony NBA</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
-    return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
+    s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>NBA</span><strong>Kupony NBA</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="hockeyCoupons"><span>HOKEJ</span><strong>Kupony hokejowe</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
+    return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('hockey_coupons.js').read_text(encoding='utf-8').replace('__HOCKEY_LEAGUES_JSON__',json.dumps({k:v[0] for k,v in hockey_data.LEAGUES.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1447,6 +1449,32 @@ class Handler(BaseHTTPRequestHandler):
                     report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
                     if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
                     data={k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
+            elif p.path in ('/api/hockey/coupon-fixtures','/api/hockey/coupon-quotes','/api/hockey/coupon-history','/api/hockey/coupon-result'):
+                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date()
+                if p.path=='/api/hockey/coupon-fixtures':
+                    if not today<=d<=today+timedelta(days=7) or league not in ('all',*hockey_data.LEAGUES):raise ValueError()
+                    data=hockey_coupons.fixtures(d,league)
+                else:
+                    fid=val('id')
+                    if league not in hockey_data.LEAGUES or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
+                    if p.path=='/api/hockey/coupon-result':
+                        if not today-timedelta(days=365)<=d<=today:raise ValueError()
+                        # Past public offers can disappear. The local audit supplies its
+                        # recorded teams and start time; only a unique independent result settles it.
+                        home,away,hi,ai=val('home'),val('away'),val('homeId'),val('awayId')
+                        try:
+                            data=hockey_coupons.result(d,league,fid)
+                        except (hockey_data.HockeyError,superbet_odds.OddsError):
+                            kickoff=float(val('kickoff','0'))
+                            if not (math.isfinite(kickoff) and 0<kickoff<time.time() and datetime.fromtimestamp(kickoff,WARSAW).date()==d and 0<len(home)<=120 and 0<len(away)<=120 and hi.isdigit() and ai.isdigit() and hi!=ai):raise ValueError()
+                            data=hockey_data.result({'id':fid,'leagueId':league,'date':d.isoformat(),'kickoff':kickoff,'home':home,'away':away,'homeId':hi,'awayId':ai})
+                    else:
+                        if not today<=d<=today+timedelta(days=7):raise ValueError()
+                        if p.path=='/api/hockey/coupon-quotes':data=hockey_coupons.quotes(d,league,fid)
+                        else:
+                            n=int(val('n','10'))
+                            if not 5<=n<=60:raise ValueError()
+                            data=hockey_coupons.history(d,league,fid,n)
             elif p.path=='/api/nba/fixtures':
                 data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
             elif p.path=='/api/nba/coupon-quotes':
@@ -1496,7 +1524,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError) as e:
+        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError,hockey_data.HockeyError) as e:
 
             self.send(
                 400,

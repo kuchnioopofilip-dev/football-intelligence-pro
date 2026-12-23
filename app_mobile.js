@@ -30,9 +30,9 @@
   // Reuse and reorder the original dashboard cards rather than duplicating their content.
   const quick=$('ctHomeQuick'),hero=home?.querySelector('.dash-hero-grid'),ledger=hero?.querySelector('.dash-ledger');
   if(quick&&hero&&ledger){
-   const icons={'nbaCoupons':'◉','footballCoupons':'⚽','couponTracker':'▥','scanner':'⌕'};
-   const labels={'nbaCoupons':'Statystyki NBA','footballCoupons':'Statystyki piłkarskie','couponTracker':'Moja skuteczność','scanner':'Skaner meczów'};
-   const sub={'nbaCoupons':'Kupony i lista typów','footballCoupons':'Kupony i lista typów','couponTracker':'Historia analiz','scanner':'Analiza wielu spotkań'};
+   const icons={'nbaCoupons':'◉','footballCoupons':'⚽','hockeyCoupons':'🏒','couponTracker':'▥','scanner':'⌕'};
+   const labels={'nbaCoupons':'Statystyki NBA','footballCoupons':'Statystyki piłkarskie','hockeyCoupons':'Statystyki hokeja','couponTracker':'Moja skuteczność','scanner':'Skaner meczów'};
+   const sub={'nbaCoupons':'Kupony i lista typów','footballCoupons':'Kupony i lista typów','hockeyCoupons':'10 lig · lista typów','couponTracker':'Historia analiz','scanner':'Analiza wielu spotkań'};
    const scan=document.createElement('button');scan.type='button';scan.dataset.fiGo='scanner';quick.insertBefore(scan,quick.children[2]||null);
    for(const b of quick.querySelectorAll('button[data-fi-go]')){const key=b.dataset.fiGo;if(!labels[key])continue;b.replaceChildren();const i=document.createElement('span');i.className='fi-quick-icon';i.setAttribute('aria-hidden','true');i.textContent=icons[key];const copy=document.createElement('div');const title=document.createElement('strong');title.textContent=labels[key];const desc=document.createElement('small');desc.textContent=sub[key];copy.append(title,desc);b.append(i,copy);}
    const area=document.createElement('div');area.className='fi-home-quick-area';const heading=document.createElement('h2');heading.textContent='Szybki dostęp';area.append(heading,quick);hero.insertBefore(area,ledger);
@@ -42,7 +42,7 @@
    const install=$('ctInstall');if(install)home.append(install);
   }
   // Identical navigation in both sports. Scroll only; never hide or recreate the filters/results.
-  for(const [id,prefix] of [['nbaCoupons','nbc'],['footballCoupons','fc']]){
+  for(const [id,prefix] of [['nbaCoupons','nbc'],['footballCoupons','fc'],['hockeyCoupons','hc']]){
    const root=$(id),form=root?.querySelector('.nbc-head'),cards=$(prefix+'Cards');if(!form||!cards)continue;
    form.id=prefix+'Settings';root.classList.add('fi-coupon-workspace');
    for(const control of form.querySelectorAll('select,input')){const label=control.parentElement?.querySelector('label');if(label&&control.id&&!label.htmlFor)label.htmlFor=control.id;}

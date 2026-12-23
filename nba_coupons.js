@@ -137,7 +137,7 @@ function nbcAllLinesJump(rows,prefix='nbc'){
  return '<button type="button" class="nbc-rank-jump primary" data-rank-jump aria-controls="'+prefix+'AllLines">Zobacz wszystkie typy ('+rows.length+') ↓</button>';
 }
 // A local search changes only the ranking display, never the statistical filter or coupons.
-const fiRankQueries={nbc:'',fc:''};
+const fiRankQueries={nbc:'',fc:'',hc:''};
 function nbcRankMatches(rows,query){
  const tokens=nbcNorm(query).split(' ').filter(Boolean);
  if(!tokens.length)return rows;
@@ -180,47 +180,47 @@ function nbcGroupOffer(offer,stat='all',search=''){
  const root=$('nbaCoupons');if(!root)return;
  root.innerHTML='<div class="card nbc-head"><h2>Kupony NBA</h2><p class="muted">Wybierz statystykę i minimalny odsetek trafień. Wyłącznie aktualne kursy Superbet na mecze przed rozpoczęciem.</p><div class="grid"><div><label for="nbcDate">Data od (Polska)</label><input id="nbcDate" type="date"></div><div><label for="nbcRange">Zakres meczów</label><select id="nbcRange"><option value="1">Tylko wybrany dzień</option><option value="3">3 dni od daty</option><option value="7">7 dni od daty</option></select></div><div><label>Ostatnie występy</label><select id="nbcN"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option><option value="20">20</option><option value="25">25</option><option value="30">30</option></select></div><div><label>Minimum trafień historycznych (%)</label><select id="nbcMin"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60" selected>60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div>'+ctOddsControl('nbc')+'<div><label for="nbcStat">Rodzaj statystyki zawodnika</label><select id="nbcStat"><option value="all">Wszystkie statystyki</option>'+nbcStats.map(k=>'<option value="'+k+'">'+esc(nbcStatName[k]||nbcLabel[k])+'</option>').join('')+'</select></div></div>'+ctControls('nbc','nba')+'<div class="actions"><button id="nbcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="nbcRefresh" type="button" disabled>Odśwież same kursy</button><button id="nbcStop" type="button" disabled>Przerwij</button></div><progress id="nbcProgress" value="0" max="1"></progress><p id="nbcStatus" class="muted" role="status" aria-live="polite">Wybierz datę i zakres, a następnie uruchom analizę.</p></div><div id="nbcCards"></div><div id="nbcNavigator" class="card" hidden><h2>Mecze NBA</h2><div class="nbc-segment" role="group" aria-label="Widok kursów"><button data-nbc-mode="filtered" aria-pressed="true" type="button">Spełniające filtr</button><button data-nbc-mode="offer" aria-pressed="false" type="button">Pełna oferta</button><button data-nbc-mode="stats" aria-pressed="false" type="button">Średnie</button></div><div class="grid"><div><label>Mecz</label><select id="nbcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label>Szukaj zawodnika lub rynku</label><input id="nbcSearch" type="search" placeholder="np. Jokić, punkty"></div></div><p id="nbcTotals" class="muted"></p><div id="nbcCandidates"></div></div>';
  const style=document.createElement('style');style.textContent=`
- :is(#nbaCoupons,#footballCoupons) .nbc-head{background:linear-gradient(125deg,#282138,#191824);border-color:#4b4066}
- :is(#nbaCoupons,#footballCoupons) progress{width:100%;height:8px;accent-color:#b4a5ff;margin:8px 0}
- :is(#nbaCoupons,#footballCoupons) .nbc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
- :is(#nbaCoupons,#footballCoupons) .nbc-card{min-width:0;border:1px solid #49405f;background:#201d2b;border-radius:16px;padding:15px}
- :is(#nbaCoupons,#footballCoupons) .nbc-card h3{margin:0 0 6px;font-size:17px}
- :is(#nbaCoupons,#footballCoupons) .nbc-card .nbc-odds{font-size:30px;font-weight:800;letter-spacing:-.03em;color:#cec3ff}
- :is(#nbaCoupons,#footballCoupons) .nbc-leg{padding:10px 0;border-top:1px solid #40394c;overflow-wrap:anywhere}
- :is(#nbaCoupons,#footballCoupons) .nbc-leg-title{display:flex;justify-content:space-between;align-items:start;gap:8px}
- :is(#nbaCoupons,#footballCoupons) .nbc-leg-title strong{font-size:14px;min-width:0}
- :is(#nbaCoupons,#footballCoupons) .nbc-price{font-weight:750;color:#c6b8ff;white-space:nowrap;align-self:start}
- :is(#nbaCoupons,#footballCoupons) .nbc-leg small{display:block;color:#b9b0cc;font-size:11px;line-height:1.45;margin:4px 0}
- :is(#nbaCoupons,#footballCoupons) .nbc-hit{display:flex;align-items:center;gap:8px;margin:6px 0}
- :is(#nbaCoupons,#footballCoupons) .nbc-hit>span:first-child{height:5px;border-radius:8px;background:#51465e;flex:1;overflow:hidden}
- :is(#nbaCoupons,#footballCoupons) .nbc-hit i{display:block;height:100%;border-radius:8px;background:#91deb9}
- :is(#nbaCoupons,#footballCoupons) .nbc-hit>span:last-child{font-size:11px;color:#b9b0cc;white-space:nowrap}
- :is(#nbaCoupons,#footballCoupons) .nbc-notice{margin:10px 0;color:#e5c798;font-size:12px}
- :is(#nbaCoupons,#footballCoupons) .nbc-time{font-size:11px;color:#bbb3c9}
- :is(#nbaCoupons,#footballCoupons) .nbc-segment{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:14px 0}
- :is(#nbaCoupons,#footballCoupons) .nbc-segment button{padding:10px 6px;min-width:0;font-size:12px;white-space:normal}
- :is(#nbaCoupons,#footballCoupons) .nbc-segment button[aria-pressed=true]{background:#b4a5ff;color:#211738;border-color:#b4a5ff;font-weight:800}
- :is(#nbaCoupons,#footballCoupons) .nbc-match{border:1px solid #514465;border-radius:15px;background:#201d2b;margin:14px 0;overflow:hidden}
- :is(#nbaCoupons,#footballCoupons) .nbc-match>summary{list-style:none;padding:14px;cursor:pointer;background:#2a2438}
- :is(#nbaCoupons,#footballCoupons) .nbc-match>summary::-webkit-details-marker,:is(#nbaCoupons,#footballCoupons) .nbc-market>summary::-webkit-details-marker{display:none}
- :is(#nbaCoupons,#footballCoupons) .nbc-match>summary::after,:is(#nbaCoupons,#footballCoupons) .nbc-market>summary::after{content:'＋';color:#b4a5ff;float:right}
- :is(#nbaCoupons,#footballCoupons) .nbc-match[open]>summary::after,:is(#nbaCoupons,#footballCoupons) .nbc-market[open]>summary::after{content:'−'}
- :is(#nbaCoupons,#footballCoupons) .nbc-match-title{font-size:16px;display:block;font-weight:800;padding-right:24px}
- :is(#nbaCoupons,#footballCoupons) .nbc-match-meta{display:block;color:#b9b0cc;font-size:12px;margin:5px 0}
- :is(#nbaCoupons,#footballCoupons) .nbc-counts{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
- :is(#nbaCoupons,#footballCoupons) .nbc-chip{display:inline-block;font-size:11px;color:#d9cff6;background:#3a304b;border-radius:8px;padding:5px 8px}
- :is(#nbaCoupons,#footballCoupons) .nbc-chip.good{background:#193a30;color:#a6e9c9} :is(#nbaCoupons,#footballCoupons) .nbc-chip.old{background:#483b2d;color:#edca91}
- :is(#nbaCoupons,#footballCoupons) .nbc-match-content{padding:12px}
- :is(#nbaCoupons,#footballCoupons) .nbc-market{border:1px solid #41384e;border-radius:10px;margin:8px 0;background:#191723}
- :is(#nbaCoupons,#footballCoupons) .nbc-market>summary{padding:12px;list-style:none;cursor:pointer;font-size:13px;font-weight:650}
- :is(#nbaCoupons,#footballCoupons) .nbc-market>summary small{display:inline;color:#b9b0cc;margin-left:6px}
- :is(#nbaCoupons,#footballCoupons) .nbc-market-rows{padding:0 10px}
- :is(#nbaCoupons,#footballCoupons) .nbc-raw-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 2px;border-top:1px solid #383244}
- :is(#nbaCoupons,#footballCoupons) .nbc-raw-row>div{min-width:0;overflow-wrap:anywhere;font-size:13px}
- :is(#nbaCoupons,#footballCoupons) .nbc-raw-row small{display:block;font-size:11px;color:#b9b0cc;margin-top:4px}
- :is(#nbaCoupons,#footballCoupons) .nbc-raw-row .nbc-price{font-size:15px;align-self:center}
- :is(#nbaCoupons,#footballCoupons) .nbc-match[open]>.nbc-match-content{display:block}
- @media(max-width:900px){:is(#nbaCoupons,#footballCoupons) .nbc-grid{grid-template-columns:1fr}:is(#nbaCoupons,#footballCoupons) .nbc-match-title{font-size:15px}:is(#nbaCoupons,#footballCoupons) .nbc-segment button{font-size:11px;padding:10px 4px}}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-head{background:linear-gradient(125deg,#282138,#191824);border-color:#4b4066}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) progress{width:100%;height:8px;accent-color:#b4a5ff;margin:8px 0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-card{min-width:0;border:1px solid #49405f;background:#201d2b;border-radius:16px;padding:15px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-card h3{margin:0 0 6px;font-size:17px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-card .nbc-odds{font-size:30px;font-weight:800;letter-spacing:-.03em;color:#cec3ff}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-leg{padding:10px 0;border-top:1px solid #40394c;overflow-wrap:anywhere}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-leg-title{display:flex;justify-content:space-between;align-items:start;gap:8px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-leg-title strong{font-size:14px;min-width:0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-price{font-weight:750;color:#c6b8ff;white-space:nowrap;align-self:start}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-leg small{display:block;color:#b9b0cc;font-size:11px;line-height:1.45;margin:4px 0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-hit{display:flex;align-items:center;gap:8px;margin:6px 0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-hit>span:first-child{height:5px;border-radius:8px;background:#51465e;flex:1;overflow:hidden}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-hit i{display:block;height:100%;border-radius:8px;background:#91deb9}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-hit>span:last-child{font-size:11px;color:#b9b0cc;white-space:nowrap}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-notice{margin:10px 0;color:#e5c798;font-size:12px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-time{font-size:11px;color:#bbb3c9}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-segment{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:14px 0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-segment button{padding:10px 6px;min-width:0;font-size:12px;white-space:normal}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-segment button[aria-pressed=true]{background:#b4a5ff;color:#211738;border-color:#b4a5ff;font-weight:800}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match{border:1px solid #514465;border-radius:15px;background:#201d2b;margin:14px 0;overflow:hidden}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match>summary{list-style:none;padding:14px;cursor:pointer;background:#2a2438}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match>summary::-webkit-details-marker,:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market>summary::-webkit-details-marker{display:none}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match>summary::after,:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market>summary::after{content:'＋';color:#b4a5ff;float:right}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match[open]>summary::after,:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market[open]>summary::after{content:'−'}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match-title{font-size:16px;display:block;font-weight:800;padding-right:24px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match-meta{display:block;color:#b9b0cc;font-size:12px;margin:5px 0}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-counts{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-chip{display:inline-block;font-size:11px;color:#d9cff6;background:#3a304b;border-radius:8px;padding:5px 8px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-chip.good{background:#193a30;color:#a6e9c9} :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-chip.old{background:#483b2d;color:#edca91}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match-content{padding:12px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market{border:1px solid #41384e;border-radius:10px;margin:8px 0;background:#191723}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market>summary{padding:12px;list-style:none;cursor:pointer;font-size:13px;font-weight:650}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market>summary small{display:inline;color:#b9b0cc;margin-left:6px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-market-rows{padding:0 10px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-raw-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 2px;border-top:1px solid #383244}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-raw-row>div{min-width:0;overflow-wrap:anywhere;font-size:13px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-raw-row small{display:block;font-size:11px;color:#b9b0cc;margin-top:4px}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-raw-row .nbc-price{font-size:15px;align-self:center}
+ :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match[open]>.nbc-match-content{display:block}
+ @media(max-width:900px){:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-grid{grid-template-columns:1fr}:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-match-title{font-size:15px}:is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-segment button{font-size:11px;padding:10px 4px}}
  `;document.head.append(style);
  ctRestoreOdds('nbc');
  const today=archiveToday();$('nbcDate').value=today;$('nbcDate').min=today;$('nbcDate').max=archiveDateShift(today,7);
