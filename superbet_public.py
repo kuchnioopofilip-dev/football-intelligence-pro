@@ -195,8 +195,13 @@ def extra_fixtures(day, now=None):
 
 def match_fixture(f,rows,league,struct,now=None):
     now=time.time() if now is None else now
-    if league not in LEAGUES:return None
-    cat,*tournaments=map(norm,LEAGUES[league])
+    if league in LEAGUES:
+        cat,*tournaments=map(norm,LEAGUES[league])
+    elif league in SCHEDULE_ONLY:
+        _,_,category,tournament=SCHEDULE_ONLY[league]
+        cat,tournaments=norm(category),[norm(tournament)]
+        if not re.fullmatch(r'sb-[1-9]\d*',str(f.get('id',''))):return None
+    else:return None
     cats,tours=struct
     h,a=canonical(f.get("home")),canonical(f.get("away"))
     kick=f.get("kickoff")
@@ -212,6 +217,7 @@ def match_fixture(f,rows,league,struct,now=None):
         if cats.get(str(v.get("category_id")))!=cat or tours.get(str(v.get("tournament_id"))) not in tournaments:continue
         if tuple(map(canonical,sides(r)))!=(h,a):continue
         if not isinstance(r.get("event_id"),int) or r["event_id"]<=0:continue
+        if league in SCHEDULE_ONLY and f.get('id')!='sb-'+str(r['event_id']):continue
         state=v.get("offer_state_status") or {}
         if state.get("1")!=1 or state.get("2")==1:continue
         matches.append(r)

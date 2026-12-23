@@ -15,6 +15,7 @@ import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
 import app_auth
+import football_open_history as open_history
 from football_leagues import EXTRA_ESPN, EXTRA_LABELS, EXTRA_CUP_HISTORY
 
 # Public mode is the owner's requested default. Login can be restored
@@ -1393,32 +1394,59 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path=='/api/superbet/status':
                 data={'configured':superbet_odds.configured(),'provider':superbet_odds.PROVIDER,'bookmaker':'Superbet PL','requiresKey':False}
             elif p.path=='/api/superbet/quotes':
-                fid=int(val('id')); day=date.fromisoformat(val('date'))
-                today=datetime.now(WARSAW).date()
-                if fid<1 or day<today or day>today+timedelta(days=7) or league not in superbet_odds.LEAGUES:raise ValueError()
-                fixtures=[fixture_info(f) for f in day_matches(league,day.isoformat())]
-                f=next((x for x in fixtures if int(x['id'])==fid),None)
-                if f is None:raise DataError('Nie znaleziono meczu w terminarzu ESPN.')
+                day=date.fromisoformat(val('date')); today=datetime.now(WARSAW).date()
+                if not today<=day<=today+timedelta(days=7):raise ValueError()
+                if league in open_history.FOLDERS:
+                    fid=val('id')
+                    if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
+                    f=next((x for x in superbet_odds.extra_fixtures(day) if x['id']==fid and x['leagueId']==league),None)
+                    if f is None:raise DataError('Brak potwierdzonego meczu przed rozpoczęciem w Superbet.')
+                else:
+                    fid=int(val('id'))
+                    if fid<1 or league not in superbet_odds.LEAGUES:raise ValueError()
+                    fixtures=[fixture_info(f) for f in day_matches(league,day.isoformat())]
+                    f=next((x for x in fixtures if int(x['id'])==fid),None)
+                    if f is None:raise DataError('Nie znaleziono meczu w terminarzu ESPN.')
                 data=superbet_odds.quotes(f,day,league)
             elif p.path=='/api/football/coupon-fixtures':
                 d=date.fromisoformat(val('date'))
                 today=datetime.now(WARSAW).date()
-                if not today<=d<=today+timedelta(days=7) or league not in ('all',*superbet_odds.LEAGUES):raise ValueError()
-                leagues=list(superbet_odds.LEAGUES) if league=='all' else [league]
+                if not today<=d<=today+timedelta(days=7) or league not in ('all',*superbet_odds.LEAGUES,*open_history.FOLDERS):raise ValueError()
+                leagues=list(superbet_odds.LEAGUES) if league=='all' else [league] if league in superbet_odds.LEAGUES else []
                 if league=='all':
                     try: leagues=superbet_odds.offered_leagues(d)
                     except superbet_odds.OddsError: pass  # do not drop leagues when source is unavailable
                 data=football_coupon_fixtures(d.isoformat(),leagues)
+                if league=='all' or league in open_history.FOLDERS:
+                    try:
+                        extra=[open_history.fixture_meta(f) for f in superbet_odds.extra_fixtures(d)
+                               if f['leagueId'] in open_history.FOLDERS and (league=='all' or league==f['leagueId'])]
+                        data['matches'].extend(extra)
+                        data['matches'].sort(key=lambda f:f['kickoff'])
+                        data['backupMatches']=len(extra)
+                    except superbet_odds.OddsError:
+                        data['unavailable'].append('open-matchday/Superbet')
                 data['leaguesChecked']=len(leagues)
+                data['provider']='ESPN + open-matchday (zapasowe)'
             elif p.path=='/api/football/coupon-history':
-                d=date.fromisoformat(val('date')); fid=int(val('id')); n=int(val('n','10'))
+                d=date.fromisoformat(val('date')); n=int(val('n','10'))
                 today=datetime.now(WARSAW).date()
-                if fid<1 or league not in superbet_odds.LEAGUES or not today<=d<=today+timedelta(days=7) or not 5<=n<=60:raise ValueError()
-                f=next((fixture_info(x) for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
-                if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
-                report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
-                if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
-                data={k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
+                if not today<=d<=today+timedelta(days=7) or not 5<=n<=60:raise ValueError()
+                if league in open_history.FOLDERS:
+                    fid=val('id')
+                    if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
+                    f=next((x for x in superbet_odds.extra_fixtures(d) if x['id']==fid and x['leagueId']==league),None)
+                    if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
+                    data=open_history.history(f,n,today=today)
+                    if not superbet_odds.upcoming(f):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
+                else:
+                    fid=int(val('id'))
+                    if fid<1 or league not in superbet_odds.LEAGUES:raise ValueError()
+                    f=next((fixture_info(x) for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
+                    if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
+                    report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
+                    if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
+                    data={k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
             elif p.path=='/api/nba/fixtures':
                 data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
             elif p.path=='/api/nba/coupon-quotes':
@@ -1468,7 +1496,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        except (DataError,nba.NBAError,superbet_odds.OddsError) as e:
+        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError) as e:
 
             self.send(
                 400,

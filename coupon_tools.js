@@ -62,7 +62,7 @@ function ctRecord(sport,legs,config){
  if(!legs.length)return;
  const rows=ctLoad(),seen=new Set(rows.map(r=>r.key));let changed=false;
  for(const c of legs){
-  if(!nbcFresh(c)||!c.fixture.date)continue;
+  if(!nbcFresh(c)||!c.fixture.date||c.fixture.auditAvailable===false)continue;
   const f=c.fixture, key=JSON.stringify([sport,f.leagueId||'',String(f.id),c.playerId||'',c.stat,c.marketKey||c.stat,c.direction||c.side,c.threshold]);
   if(seen.has(key))continue;
   if(rows.length>=3000){ctStorageError=true;break;}
