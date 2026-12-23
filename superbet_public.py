@@ -7,6 +7,8 @@ from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 from superbet_odds import norm, team, timestamp, WARSAW, OddsError
 
+from football_leagues import EXTRA_SUPERBET, SCHEDULE_ONLY
+
 BASE = "https://production-superbet-offer-pl.freetls.fastly.net/"
 PROVIDER = "Publiczna oferta Superbet PL"
 # Require both country and tournament names, in addition to two teams and kickoff.
@@ -29,6 +31,7 @@ LEAGUES = {
     "eng.league_cup": ("Anglia", "Anglia - Puchar Ligi"),
     "ita.coppa_italia": ("Włochy", "Włochy - Puchar"),
 }
+LEAGUES.update(EXTRA_SUPERBET)
 # The numeric ID AND the exact market title must agree. Intentionally omit
 # card-count markets (Superbet card scoring differs from yellow-card counts).
 MARKETS = {
@@ -122,6 +125,9 @@ def catalogue(day):
     return rows
 
 TEAM_ALIASES = {
+    "olympiakos pireus":"olympiacos", "olympiakos":"olympiacos", "aek ateny":"aek athens",
+    "olympiacos piraeus":"olympiacos", "inverness ct":"inverness caledonian thistle", "inverness":"inverness caledonian thistle",
+    "morton":"greenock morton", "arbroath fc":"arbroath", "ayr":"ayr united",
     "atletico madryt":"atletico madrid", "real madryt":"real madrid",
     "bayern monachium":"bayern munich", "inter mediolan":"inter milan",
     "athletic bilbao":"athletic club", "manchester utd":"manchester united",
@@ -141,6 +147,51 @@ def upcoming(f,now=None):
     now=time.time() if now is None else now
     kick=f.get("kickoff")
     return type(kick) in (int,float) and math.isfinite(kick) and kick>now and not f.get("finished") and (f.get("status") or "") in ("STATUS_SCHEDULED","STATUS_PRE_GAME","STATUS_DELAYED","")
+
+def offered_leagues(day, now=None):
+    """Select leagues with a real prematch fixture in the public catalogue.
+    An unavailable catalogue raises instead of silently reporting no leagues.
+    """
+    now=time.time() if now is None else now
+    cats,tours=structure()
+    available=set()
+    for row in catalogue(day):
+        if not isinstance(row,dict) or not isinstance(row.get('fixture'),dict):continue
+        f=row['fixture']
+        start=timestamp(f.get('utc_date'))
+        if f.get('sport_id')!=5 or start is None or start<=now or datetime.fromtimestamp(start,WARSAW).date()!=day:continue
+        state=f.get('offer_state_status') or {}
+        if state.get('1')!=1 or state.get('2')==1:continue
+        available.add((cats.get(str(f.get('category_id'))),tours.get(str(f.get('tournament_id')))))
+    return [code for code,(cat,*tournaments) in LEAGUES.items() if any((norm(cat),norm(tour)) in available for tour in tournaments)]
+
+
+def extra_fixtures(day, now=None):
+    """Prematch-only schedule from the bookmaker, with no fabricated ESPN IDs."""
+    now=time.time() if now is None else now
+    cats,tours=structure()
+    wanted={(norm(cat),norm(tour)):(key,country,name) for key,(country,name,cat,tour) in SCHEDULE_ONLY.items()}
+    out={}
+    for row in catalogue(day):
+        if not isinstance(row,dict) or not isinstance(row.get('fixture'),dict):continue
+        f=row['fixture']
+        group=wanted.get((cats.get(str(f.get('category_id'))),tours.get(str(f.get('tournament_id')))))
+        if not group or f.get('sport_id')!=5:continue
+        start=timestamp(f.get('utc_date'))
+        if start is None or start<=now or datetime.fromtimestamp(start,WARSAW).date()!=day:continue
+        ms=f.get('unix_date_millis')
+        if type(ms) not in (int,float) or not math.isfinite(ms) or abs(ms/1000-start)>1:continue
+        state=f.get('offer_state_status') or {}
+        if state.get('1')!=1 or state.get('2')==1:continue
+        home,away=map(str.strip,sides(row))
+        eid=row.get('event_id')
+        if type(eid) is not int or eid<=0 or not home or not away or canonical(home)==canonical(away):continue
+        code,country,name=group
+        out[eid]={'id':'sb-'+str(eid),'leagueId':code,'league':name,'country':country,'home':home,'away':away,
+                  'kickoff':start,'time':datetime.fromtimestamp(start,WARSAW).strftime('%H:%M'),'date':day.isoformat(),
+                  'finished':False,'status':'STATUS_SCHEDULED','scheduleOnly':True}
+    return sorted(out.values(),key=lambda f:f['kickoff'])
+
 
 def match_fixture(f,rows,league,struct,now=None):
     now=time.time() if now is None else now

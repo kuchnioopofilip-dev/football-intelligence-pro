@@ -15,6 +15,7 @@ import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
 import app_auth
+from football_leagues import EXTRA_ESPN, EXTRA_LABELS, EXTRA_CUP_HISTORY
 
 # Public mode is the owner's requested default. Login can be restored
 # by setting APP_REQUIRE_LOGIN=1 without changing the existing password.
@@ -39,9 +40,12 @@ ESPN_LEAGUES={
  'eng.league_cup':('Anglia','Carabao Cup (EFL Cup)'),
  'ita.coppa_italia':('Włochy','Coppa Italia')
 }
-# Internal ESPN competitions used for cup form, not separate UI options.
-ESPN_LEAGUES.update({'ita.2':('Włochy','Serie B'),'esp.2':('Hiszpania','La Liga 2'),'eng.3':('Anglia','League One'),'eng.4':('Anglia','League Two')})
+ESPN_LEAGUES.update(EXTRA_ESPN)
 CUP_HISTORY={'ita.coppa_italia':('ita.1','ita.2'),'esp.copa_del_rey':('esp.1','esp.2'),'eng.league_cup':('eng.1','eng.2','eng.3','eng.4')}
+CUP_HISTORY.update(EXTRA_CUP_HISTORY)
+ESPN_LABELS={'eng.1': 'Premier League', 'eng.2': 'Championship', 'esp.1': 'La Liga', 'ger.1': 'Bundesliga', 'ita.1': 'Serie A', 'fra.1': 'Ligue 1', 'ned.1': 'Eredivisie', 'por.1': 'Primeira Liga', 'tur.1': 'Süper Lig (Turcja)', 'ksa.1': 'Saudi Pro League (Arabia Saudyjska)', 'pol.1': 'Ekstraklasa', 'uefa.champions': 'Liga Mistrzów', 'uefa.europa': 'Liga Europy', 'uefa.europa.conf': 'Liga Konferencji', 'esp.copa_del_rey': 'Copa del Rey (Hiszpania)', 'eng.league_cup': 'Carabao Cup (Anglia)', 'ita.coppa_italia': 'Coppa Italia (Włochy)'}
+ESPN_LABELS.update(EXTRA_LABELS)
+
 class DataError(Exception): pass
 
 def espn(league,endpoint,**params):
@@ -833,7 +837,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
     if league in CUP_HISTORY and min(len(H),len(A))<3: raise DataError('ESPN: za mało potwierdzonych spotkań do prognozy pucharowej (minimum 3 na drużynę).')
     stat={}; warnings=list(history_warnings); player_matches={}
     if league in CUP_HISTORY:
-        warnings.append('Historia pucharowa uzupełniona ligami krajowymi ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
+        warnings.append('Historia pucharowa uzupełniona innymi rozgrywkami ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
     h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
     selected={m['fixture']['id']:m for m in H+A+([] if halves_only else h2h)}
     officials={};timelines={}
@@ -974,7 +978,7 @@ UI='''
 JS=r'''
 let apiFixtures=[],apiBusy=false,espnReport=null;
 $('apiDate').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const espnLeagues={'eng.1':'Premier League','eng.2':'Championship','esp.1':'La Liga','ger.1':'Bundesliga','ita.1':'Serie A','fra.1':'Ligue 1','ned.1':'Eredivisie','por.1':'Primeira Liga','tur.1':'Süper Lig (Turcja)','ksa.1':'Saudi Pro League (Arabia Saudyjska)','pol.1':'Ekstraklasa','uefa.champions':'Liga Mistrzów','uefa.europa':'Liga Europy','uefa.europa.conf':'Liga Konferencji','esp.copa_del_rey':'Copa del Rey (Hiszpania)','eng.league_cup':'Carabao Cup (Anglia)','ita.coppa_italia':'Coppa Italia (Włochy)'};
+const espnLeagues=__ESPN_LEAGUES_JSON__;
 for(const [id,name] of Object.entries(espnLeagues)) $('espnLeague').add(new Option(name,id));
 async function callApi(path,params){
     let r;
@@ -1186,7 +1190,7 @@ def html():
     s=s.replace("['Piłka nożna',[['analysis','◉']", "['Piłka nożna',[['footballCoupons','▧'],['analysis','◉']",1)
     s=s.replace("['Modele i weryfikacja',[['models','▥']", "['Modele i weryfikacja',[['couponTracker','✓'],['models','▥']",1)
     s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>NBA</span><strong>Kupony NBA</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
-    return s.replace('</script>',JS+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
+    return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1350,6 +1354,16 @@ class Handler(BaseHTTPRequestHandler):
             if p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
+            elif p.path=='/api/football/schedule':
+                d=date.fromisoformat(val('date'))
+                today=datetime.now(WARSAW).date()
+                if d<today-timedelta(days=365) or d>today+timedelta(days=30): raise ValueError()
+                data=journal_results.journal_fixtures(d.isoformat(),ESPN_LEAGUES,espn_events,fixture_info,superbet_odds.team,daily_events=day_matches)
+            elif p.path=='/api/football/extra-fixtures':
+                d=date.fromisoformat(val('date'))
+                today=datetime.now(WARSAW).date()
+                if not today<=d<=today+timedelta(days=7): raise ValueError()
+                data={'fixtures':superbet_odds.extra_fixtures(d),'provider':superbet_odds.PROVIDER}
             elif p.path=='/api/journal/fixtures':
                 d=date.fromisoformat(val('date'))
                 today=datetime.now(WARSAW).date()
@@ -1362,6 +1376,8 @@ class Handler(BaseHTTPRequestHandler):
                 if fid<1 or league not in ESPN_LEAGUES or d<today-timedelta(days=365) or d>today: raise ValueError()
                 events=espn_events(league,journal_results.journal_range(d.isoformat()))
                 f=next((x for x in events if x['fixture']['id']==fid and fixture_info(x)['date']==d.isoformat()),None)
+                if f is None:
+                    f=next((x for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
                 if f is None: raise DataError('Nie znaleziono potwierdzonego meczu.')
                 summary=None
                 if finished(f):
@@ -1389,7 +1405,11 @@ class Handler(BaseHTTPRequestHandler):
                 today=datetime.now(WARSAW).date()
                 if not today<=d<=today+timedelta(days=7) or league not in ('all',*superbet_odds.LEAGUES):raise ValueError()
                 leagues=list(superbet_odds.LEAGUES) if league=='all' else [league]
+                if league=='all':
+                    try: leagues=superbet_odds.offered_leagues(d)
+                    except superbet_odds.OddsError: pass  # do not drop leagues when source is unavailable
                 data=football_coupon_fixtures(d.isoformat(),leagues)
+                data['leaguesChecked']=len(leagues)
             elif p.path=='/api/football/coupon-history':
                 d=date.fromisoformat(val('date')); fid=int(val('id')); n=int(val('n','10'))
                 today=datetime.now(WARSAW).date()

@@ -34,6 +34,40 @@ class CouponPrematchTests(unittest.TestCase):
         self.assertEqual([f['id'] for f in result['matches']],[1,2])
         self.assertEqual(result['unavailable'],['esp.1'])
 
+    def test_new_competitions_share_one_catalogue(self):
+        self.assertEqual(set(server.ESPN_LABELS),set(server.ESPN_LEAGUES))
+        self.assertEqual(set(server.ESPN_LABELS),set(fb.LEAGUES))
+        for code in ('gre.1','sco.2','eng.3','esp.super_cup','ita.super_cup','uefa.super_cup'):
+            self.assertIn(code,server.ESPN_LABELS)
+            self.assertIn('"'+code+'"',server.html())
+        for code,sources in server.CUP_HISTORY.items():
+            self.assertIn(code,server.ESPN_LEAGUES)
+            self.assertTrue(all(source in server.ESPN_LEAGUES for source in sources))
+
+    def test_new_greek_market_exact_identity_and_prefilter(self):
+        f={'home':'Olympiacos','away':'AEK Athens','kickoff':KICK,'finished':False,'status':'STATUS_SCHEDULED'}
+        row=event(5,'Olympiacos','AEK Ateny',1,2)
+        struct=({'1':'grecja'},{'2':'grecja super league','3':'grecja puchar'})
+        self.assertIs(fb.match_fixture(f,[row],'gre.1',struct,now=NOW),row)
+        self.assertIsNone(fb.match_fixture(f,[event(5,'Olympiacos','AEK Ateny',1,3)],'gre.1',struct,now=NOW))
+        self.assertIsNone(fb.match_fixture(f,[row,row],'gre.1',struct,now=NOW))
+        day=datetime.fromtimestamp(KICK,fb.WARSAW).date()
+        with patch.object(fb,'structure',return_value=struct),patch.object(fb,'catalogue',return_value=[row]):
+            self.assertEqual(fb.offered_leagues(day,now=NOW),['gre.1'])
+            self.assertEqual(fb.extra_fixtures(day,now=NOW),[])
+
+    def test_schedule_only_supercup_is_never_an_espn_fixture(self):
+        row=event(5,'Al Ahli','Al Hilal',1,2)
+        struct=({'1':'arabia saudyjska'},{'2':'arabia saudyjska superpuchar'})
+        day=datetime.fromtimestamp(KICK,fb.WARSAW).date()
+        with patch.object(fb,'structure',return_value=struct),patch.object(fb,'catalogue',return_value=[row]):
+            self.assertEqual(fb.offered_leagues(day,now=NOW),[])
+            games=fb.extra_fixtures(day,now=NOW)
+            self.assertEqual(len(games),1)
+            self.assertTrue(games[0]['scheduleOnly'])
+            self.assertNotIn(games[0]['leagueId'],server.ESPN_LEAGUES)
+            self.assertEqual(fb.extra_fixtures(day,now=KICK),[])
+
     def test_nba_prematch_catalogue_only(self):
         with patch.object(nba.sb,'request',return_value=({'events':[]},NOW)) as request:
             nba.catalogue(DAY)

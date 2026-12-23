@@ -506,7 +506,7 @@ body[data-view="dashboard"] .hero{display:flex}
       <div class="dash-card-head"><h2>Terminarz spotkań</h2><small>ESPN</small></div>
       <div class="dash-schedule-controls">
         <div><label for="fiDashDate">Data</label><input id="fiDashDate" type="date"></div>
-        <div><label for="fiDashLeague">Liga</label><select id="fiDashLeague"><option value="top">Top 5 lig</option></select></div>
+        <div><label for="fiDashLeague">Liga</label><select id="fiDashLeague"><option value="top">Top 5 lig</option><option value="all">Wszystkie ligi i puchary</option><option value="extra">Inne rozgrywki (Superbet)</option></select></div>
         <button id="fiDashRefresh" type="button">Odśwież</button>
       </div>
       <div id="fiDashSchedule" class="dash-fixture-list" aria-live="polite"></div>
@@ -729,8 +729,8 @@ function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('h
    const slice=scheduleMore?scheduleRows:scheduleRows.slice(0,8);
    for(const f of slice){
     const row=document.createElement('div');row.className='dash-fixture';const state=fixtureStatus(f);
-    row.innerHTML='<div class="fi-score"><strong>'+esc(state.value)+'</strong><small>'+esc(state.label)+'</small></div><div class="fi-fixture-meta"><small>'+esc(f.league||espnLeagues[f.leagueId]||'')+'</small><strong>'+esc(f.home||'')+'<br>'+esc(f.away||'')+'</strong></div>';
-    const action=document.createElement('button');action.type='button';action.textContent='Analiza';action.setAttribute('aria-label','Otwórz analizę '+f.home+' – '+f.away);action.onclick=()=>fiOpenMatch(f,f.leagueId);row.append(action);el.append(row);
+    row.innerHTML='<div class="fi-score"><strong>'+esc(state.value)+'</strong><small>'+esc(state.label)+'</small></div><div class="fi-fixture-meta"><small>'+esc((f.country?f.country+' · ':'')+(f.league||espnLeagues[f.leagueId]||'')+(f.scheduleOnly?' · tylko terminarz':''))+'</small><strong>'+esc(f.home||'')+'<br>'+esc(f.away||'')+'</strong></div>';
+    if(!f.scheduleOnly){const action=document.createElement('button');action.type='button';action.textContent='Analiza';action.setAttribute('aria-label','Otwórz analizę '+f.home+' – '+f.away);action.onclick=()=>fiOpenMatch(f,f.leagueId);row.append(action);}else{const note=document.createElement('small');note.textContent='Brak historii ESPN';row.append(note);}el.append(row);
    }
    $('fiDashMore').hidden=scheduleRows.length<=8;$('fiDashMore').textContent=scheduleMore?'Pokaż mniej':'Pokaż wszystkie ('+scheduleRows.length+')';
   }
@@ -743,7 +743,15 @@ function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('h
    const token=++scheduleToken;scheduleSignature=signature;scheduleLoading=true;scheduleMore=false;scheduleRows=[];
    $('fiDashSchedule').innerHTML='<div class="dash-load">Pobieranie terminarza ESPN…</div>';$('fiDashScheduleInfo').textContent='';$('fiDashMore').hidden=true;$('fiDashRefresh').disabled=true;
    const leagues=league==='top'?topLeagues:[league],errors=[],all=[];
-   for(const id of leagues){
+   if(league==='all'||league==='extra'){
+    if(league==='all'){
+     try{const d=await callApi('football/schedule',{date});if(token!==scheduleToken)return;all.push(...(d.fixtures||[]));if(d.unavailable?.length)errors.push('Brak danych z '+d.unavailable.length+' rozgrywek');}catch(e){errors.push(e.message);}
+    }
+    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    if(date>=today&&date<=new Date(Date.now()+7*86400000).toISOString().slice(0,10)){
+     try{const d=await callApi('football/extra-fixtures',{date});if(token!==scheduleToken)return;all.push(...(d.fixtures||[]));}catch(e){errors.push('Terminarz Superbet: '+e.message);}
+    }else if(league==='extra'){errors.push('Terminarz Superbet dostępny dla najbliższych 7 dni');}
+   }else for(const id of leagues){
     if(token!==scheduleToken)return;
     try{
      const key=date+'|'+id,cached=scheduleCache.get(key);
@@ -758,7 +766,7 @@ function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('h
    const completed=f=>f.finished?1:0;
    scheduleRows=all.sort((a,b)=>completed(a)-completed(b)||a.kickoff-b.kickoff||a.home.localeCompare(b.home,'pl'));
    drawSchedule();
-   const info=$('fiDashScheduleInfo');info.textContent=(scheduleRows.length?scheduleRows.length+' spotkań':'Brak spotkań')+(errors.length?' · Niepełne dane: '+errors.join(' • '):' · Dane ESPN');
+   const info=$('fiDashScheduleInfo');info.textContent=(scheduleRows.length?scheduleRows.length+' spotkań':'Brak spotkań')+(errors.length?' · Niepełne dane: '+errors.join(' • '):league==='extra'?' · Oferta Superbet, bez analizy ESPN':league==='all'?' · ESPN i terminarz Superbet':' · Dane ESPN');
   }
   window.fiOpenMatch=async(f,league)=>{
    const l=league||f?.leagueId;if(!f||!l||!Object.hasOwn(espnLeagues,l)){fiToast('Nie można otworzyć tego spotkania.');return;}
@@ -813,5 +821,6 @@ function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('h
 })();
 
 </script></body></html>
+
 
 
