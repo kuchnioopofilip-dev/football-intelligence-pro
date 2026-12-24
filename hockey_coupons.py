@@ -15,19 +15,36 @@ def fixture(row,day,struct,prematch=True,now=None):
     if local.date()!=day or prematch and (kick<=now or state.get('1')!=1 or state.get('2')==1):return None
     cats,tours=struct
     league=next((k for k,(_,cat,tour,_) in hd.LEAGUES.items() if cats.get(str(v.get('category_id')))==sb.norm(cat) and tours.get(str(v.get('tournament_id')))==sb.norm(tour)),None)
-    if not league:return None
+    ci,ti=str(v.get('category_id')),str(v.get('tournament_id'))
+    if not league:
+        if not (ci.isdigit() and ti.isdigit() and cats.get(ci) and tours.get(ti)):return None
+        league='hockey.sb.'+ci+'.'+ti
+        if not hd.league_id_valid(league):return None
+    label,_,_,source=hd.LEAGUES.get(league,(tours.get(ti,'').title(),None,None,None))
     h,a=map(str.strip,sb.sides(row));hi,ai=str(v.get('home_team_id') or ''),str(v.get('away_team_id') or '')
     if not h or not a or not hi.isdigit() or not ai.isdigit() or hi==ai:return None
-    return {'id':'sb-'+str(eid),'leagueId':league,'league':hd.LEAGUES[league][0],'home':h,'away':a,'homeId':hi,'awayId':ai,'date':day.isoformat(),'time':local.strftime('%H:%M'),'kickoff':kick,'state':'pre','status':'STATUS_SCHEDULED','finished':False,'historySource':hd.LEAGUES[league][3],'historyScope':'historia ligowa'}
-def fixtures(day,league):
+    return {'id':'sb-'+str(eid),'leagueId':league,'league':label,'home':h,'away':a,'homeId':hi,'awayId':ai,'date':day.isoformat(),'time':local.strftime('%H:%M'),'kickoff':kick,'state':'pre','status':'STATUS_SCHEDULED','finished':False,'historySource':source,'analysisAvailable':bool(source),'historyScope':'historia ligowa'}
+def fixtures(day,league,days=1):
+    today=datetime.now(sb.WARSAW).date()
+    days=max(1,min(int(days),7,(today+timedelta(days=8)-day).days))
     start=datetime.combine(day,datetime.min.time(),sb.WARSAW)
     fmt=lambda dt:dt.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
-    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=1)),'index':'active-prematch','sports':'3','includeOnly':'fixture'},90)
+    data,_=sb.request('v3/pl-PL/events',{'startDate':fmt(start),'endDate':fmt(start+timedelta(days=days)),'index':'active-prematch','sports':'3','includeOnly':'fixture'},90)
     rows=data.get('events')
     if not isinstance(rows,list):raise sb.OddsError('Superbet: brak terminarza hokeja.')
-    struct=sb.structure();matches=[f for r in rows if (f:=fixture(r,day,struct)) and (league=='all' or f['leagueId']==league)]
+    struct=sb.structure();matches=[]
+    for r in rows:
+        k=sb.timestamp((r.get('fixture') or {}).get('utc_date'))
+        if not k:continue
+        d=datetime.fromtimestamp(k,sb.WARSAW).date()
+        if day<=d<day+timedelta(days=days) and (f:=fixture(r,d,struct)):matches.append(f)
     count=Counter(f['id'] for f in matches)
-    return {'matches':sorted((f for f in matches if count[f['id']]==1),key=lambda f:f['kickoff']),'provider':sb.PROVIDER,'leaguesChecked':len(hd.LEAGUES) if league=='all' else 1,'unavailable':[]}
+    matches=sorted((f for f in matches if count[f['id']]==1),key=lambda f:f['kickoff'])
+    options={}
+    for f in matches:
+        op=options.setdefault(f['leagueId'],{'id':f['leagueId'],'label':f['league'],'count':0,'firstDate':f['date'],'analysisAvailable':f['analysisAvailable']})
+        op['count']+=1
+    return {'matches':[f for f in matches if league=='all' or f['leagueId']==league],'provider':sb.PROVIDER,'leaguesChecked':len(options),'leagueOptions':list(options.values()),'unavailable':[]}
 def detail(day,league,id,prematch=True):
     data,at=sb.request('v3/pl-PL/events',{'events':id[3:],'includeOnly':'fixture,markets'},90)
     rows=data.get('events')
@@ -106,6 +123,7 @@ def quotes(day,league,id):
     return {'matched':True,'quotes':prices,'provider':sb.PROVIDER,'offerCount':len(prices),'offerKickoff':f['kickoff'],'fetchedAt':datetime.fromtimestamp(at,timezone.utc).isoformat(),'reason':'' if prices else 'Brak rozpoznanych rynków z potwierdzoną historią.'}
 def history(day,league,id,n):
     f,r,_=detail(day,league,id)
+    if not f.get('analysisAvailable'):raise hd.HockeyError('Brak potwierdzonego darmowego źródła historii dla tej ligi.')
     out=hd.history(f,n,any(q.get('player') for q in parse_quotes(r,f)))
     if f['kickoff']<=time.time():raise hd.HockeyError('Mecz już się rozpoczął.')
     return out

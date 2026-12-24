@@ -1452,11 +1452,13 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path in ('/api/hockey/coupon-fixtures','/api/hockey/coupon-quotes','/api/hockey/coupon-history','/api/hockey/coupon-result'):
                 d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date()
                 if p.path=='/api/hockey/coupon-fixtures':
-                    if not today<=d<=today+timedelta(days=7) or league not in ('all',*hockey_data.LEAGUES):raise ValueError()
-                    data=hockey_coupons.fixtures(d,league)
+                    if not today<=d<=today+timedelta(days=7) or not (league=='all' or hockey_data.league_id_valid(league)):raise ValueError()
+                    days=int(val('days','1'))
+                    if days not in (1,3,7):raise ValueError()
+                    data=hockey_coupons.fixtures(d,league,days)
                 else:
                     fid=val('id')
-                    if league not in hockey_data.LEAGUES or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
+                    if not hockey_data.league_id_valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
                     if p.path=='/api/hockey/coupon-result':
                         if not today-timedelta(days=365)<=d<=today:raise ValueError()
                         # Past public offers can disappear. The local audit supplies its

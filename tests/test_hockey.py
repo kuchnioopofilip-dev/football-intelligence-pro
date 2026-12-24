@@ -26,6 +26,22 @@ class HockeyTests(unittest.TestCase):
         self.assertIsNone(c.fixture(r,d,struct,now=kick))
         r['fixture']['offer_state_status']['2']=1
         self.assertIsNone(c.fixture(r,d,struct,now=kick-1))
+    def test_unmapped_hockey_is_discovered_without_fabricated_history(self):
+        d=date(2026,12,24);kick=h.ts('2026-12-24T18:30:00Z')
+        r={'event_id':123,'fixture':{'sport_id':3,'utc_date':'2026-12-24T18:30:00Z','unix_date_millis':kick*1000,'category_id':1,'tournament_id':2,'event_name':'Alpha·Beta','home_team_id':'1','away_team_id':'2','offer_state_status':{'1':1}}}
+        f=c.fixture(r,d,({'1':'kraj'},{'2':'nowa liga'}),now=kick-1)
+        self.assertEqual(f['leagueId'],'hockey.sb.1.2')
+        self.assertFalse(f['analysisAvailable'])
+        self.assertIsNone(f['historySource'])
+        r['fixture']['sport_id']=5
+        self.assertIsNone(c.fixture(r,d,({'1':'kraj'},{'2':'nowa liga'}),now=kick-1))
+    def test_hockeylive_strict_periods_and_competition(self):
+        row='<tr><td>21.12.26</td><td>09:00</td><td>Beibarys Atyrau</td><td>Yertis Pavlodar</td><td></td><td><a href="https://www.hockeylive.net/kazakhstan/1-liga/2026-2027/beibarys-VS-yertis/ABC123/#live">4:3ot</a></td><td>1:1,1:1,1:1,1:0</td></tr>'
+        rows=h.hl_records(row,'kazakhstan/1-liga')
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['stats'][0],{'full':4,'reg':3,'p1':1,'p2':1,'p3':1})
+        self.assertEqual(h.hl_records(row,'slovakia/extraliga'),[])
+        self.assertEqual(h.hl_records(row.replace('1:1,1:1,1:1','9:9,1:1,1:1'),'kazakhstan/1-liga'),[])
     def test_espn_float_scores(self):
         x={'id':'3','competitions':[{'id':'3','date':'2026-12-23T18:30:00Z','status':{'type':{'completed':True,'name':'STATUS_FINAL','detail':'Final/OT'}},'competitors':[{'id':'1','homeAway':'home','team':{'displayName':'A'},'score':{'value':3.0,'displayValue':'3'}},{'id':'2','homeAway':'away','team':{'displayName':'B'},'score':{'value':2.0,'displayValue':'2'}}]}]}
         self.assertEqual(h.espn_record(x)['stats'][0],{'full':3,'reg':2})

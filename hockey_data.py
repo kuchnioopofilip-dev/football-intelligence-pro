@@ -5,10 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,date,timedelta,timezone
 from html.parser import HTMLParser
 from urllib.request import Request,urlopen
-from urllib.parse import urlencode
+from urllib.parse import urlencode,urlsplit
 from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 import superbet_public as sb
+from hockey_league_catalog import ENTRIES
 
 class HockeyError(Exception): pass
 LEAGUES={
@@ -23,6 +24,10 @@ LEAGUES={
  'hockey.ice':('ICE Hockey League (Austria i inne)','Austria','Austria - ICE League','ICEHL / Hokejový zápis'),
  'hockey.eihl':('Elite Ice Hockey League (Wielka Brytania)','Anglia','Anglia - Elite League','EIHL / Hokejový zápis')
 }
+HL_PATHS={'hockey.'+code:path for code,_,_,_,path in ENTRIES if path}
+LEAGUES.update({'hockey.'+code:(label,cat,tour,'HockeyLive.net' if path else None) for code,label,cat,tour,path in ENTRIES})
+def league_id_valid(code):
+    return code in LEAGUES or bool(re.fullmatch(r'hockey[.]sb[.][1-9]\d{0,8}[.][1-9]\d{0,8}',str(code)))
 _cache=OrderedDict(); _lock=threading.RLock(); _bytes=0
 def fetch(url,ttl=1800,html=False,missing=False):
     global _bytes
@@ -74,6 +79,15 @@ ALIASES={
  'rapperswil jona lakers':'sc rapperswil jona lakers',
  'washington':'washington capitals','kiekko espoo':'k espoo','pelicans lahti':'pelicans','jukurit mikkeli':'jukurit','saipa lappeenranta':'saipa','hpk hameenlinna':'hpk','kalpa kuopio':'kalpa','hifk helsinki':'hifk','karpat oulu':'karpat','jyp jyvaskyla':'jyp','vaasan sport':'sport','lukko rauma':'lukko','tappara tampere':'tappara','kookoo kouvola':'kookoo','tps turku':'tps','assat pori':'assat','ilves tampere':'ilves','hv71':'hv 71','skelleftea':'skelleftea aik','nybro':'nybro vikings if','karlskoga':'bik karlskoga','almtuna':'almtuna is','aik stockholm':'aik','sparta praga':'sparta praha','karlovy vary':'k vary','salzburg':'ec red bull salzburg','red bull salzburg':'ec red bull salzburg','villach':'ec idm warmepumpen vsv','vsv villach':'ec idm warmepumpen vsv','klagenfurt':'ec kac','kac klagenfurt':'ec kac','pustertal':'hc falkensteiner pustertal','innsbruck':'hc tiwag innsbruck die haie','bolzano':'hcb sudtirol alperia','bozen':'hcb sudtirol alperia','fehervar':'hydro fehervar av 19','graz':'moser medical graz99ers','graz 99ers':'moser medical graz99ers','linz':'steinbach black wings linz','black wings linz':'steinbach black wings linz','vorarlberg':'pioneers vorarlberg','vienna':'vienna capitals','wieden capitals':'vienna capitals','ceske budejovice':'c budejovice','plzen':'plzen','st louis blues':'st louis blues','utah mammoth':'utah mammoth','utah hockey club':'utah mammoth'
 }
+ALIASES.update({
+ 'ritten':'ritten collalbo','bellinzona rockets':'bellinzona','deac':'deac jegkorong','mac budapeszt':'budapest mac','vhk vsetin':'vsetin','dynamo pardubice b':'pardubice b','horacka slavia trebic':'trebic',
+ 'vlci zilina':'zilina','dukla michalovce':'michalovce','dukla trencin':'trencin','slovan bratyslawa':'slovan bratislava',
+ 'stars kobe':'kobe stars','nikko kobe':'nikko ice bucks','zeller eisbaren':'zell am see','khl sisak':'sisak khl',
+ 'ehc chur capricorns':'chur','la chaux de fonds':'chaux de fonds','basel ehc':'basel',
+ 'corona brasov':'brasov','csikszereda':'csikszereda hsc','gyergyoi':'gyergyoi hk','cshc fenestela 68':'fenestela','dab docler':'dunaujvaros','ujpest':'ujpest budapest','feha19':'fehervar av19 ii','dvtk':'dvtk miskolci',
+ 'kokkolan hermes':'hermes kokkola','roki':'roki rovaniemi','kiekko pojat':'joensuun kiekko pojat','imatran kettera':'kettera imarta','tuto':'tuto turku',
+ 'banik sokolov':'sokolov','pirati chomutov':'chomutov','heimstaden havirov':'havirov','berani zlin':'zlin','slavia praga':'slavia praha','stadion litomerice':'litomerice','dukla jihlava':'jihlava',
+})
 def canonical(s):
     k=sb.norm(s)
     k=ALIASES.get(k,k)
@@ -216,8 +230,91 @@ def enough(f,rows,n):
     try:ids=source_ids(f,rows)
     except HockeyError:return False
     return all(sum(i in r['teamids'] for r in rows)>=n for i in ids)
+HL_BASE='https://www.hockeylive.net'
+class HLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True);self.stack=[];self.rows=[];self.links=[];self.anchor=None
+    def handle_starttag(self,t,attrs):
+        if t=='tr':self.stack.append({'cells':[],'links':[],'cell':False})
+        elif t=='td' and self.stack:self.stack[-1]['cells'].append('');self.stack[-1]['cell']=True
+        elif t=='a':
+            self.anchor=[dict(attrs).get('href',''),'']
+            if self.stack:self.stack[-1]['links'].append(self.anchor[0])
+    def handle_endtag(self,t):
+        if t=='td' and self.stack:self.stack[-1]['cell']=False
+        elif t=='tr' and self.stack:self.rows.append(self.stack.pop())
+        elif t=='a' and self.anchor:
+            self.links.append(self.anchor);self.anchor=None
+    def handle_data(self,d):
+        if self.stack and self.stack[-1]['cell'] and self.stack[-1]['cells']:self.stack[-1]['cells'][-1]+=d
+        if self.anchor:self.anchor[1]+=d
+def hl_parse(html):
+    p=HLParser();p.feed(html);return p
+def hl_team_urls(html,path,year):
+    out={}
+    for href,name in hl_parse(html).links:
+        u=urlsplit(href)
+        if u.scheme!='https' or u.netloc!='www.hockeylive.net' or not name.strip():continue
+        if not (re.fullmatch(r'/team/[a-z0-9-]+/[A-Za-z0-9_]+/?',u.path) or re.fullmatch('/'+re.escape(path)+r'/'+str(year)+'-'+str(year+1)+r'/team/[a-z0-9-]+/',u.path)):continue
+        out.setdefault(u.path,set()).add(' '.join(name.split()))
+    return out
+def hl_records(html,path):
+    out=[]
+    for row in hl_parse(html).rows:
+        c=[' '.join(x.split()) for x in row['cells']]
+        if len(c)!=7:continue
+        sc=re.fullmatch(r'(\d+):(\d+)(ot|ps)?',c[5],re.I)
+        if not sc or not re.fullmatch(r'\d{2}:\d{2}',c[1]):continue
+        links=[]
+        for href in row['links']:
+            u=urlsplit(href)
+            if u.scheme!='https' or u.netloc!='www.hockeylive.net':continue
+            m=re.fullmatch('/'+re.escape(path)+r'/(20\d{2})-(20\d{2})/[a-z0-9-]+-VS-[a-z0-9-]+/([A-Za-z0-9_]+)/?',u.path,re.I)
+            if m and int(m[2])==int(m[1])+1:links.append(m)
+        if len(links)!=1:continue
+        try:d=datetime.strptime(c[0]+' '+c[1],('%d.%m.%Y' if len(c[0])==10 else '%d.%m.%y')+' %H:%M').replace(tzinfo=sb.WARSAW)
+        except ValueError:continue
+        if not int(links[0][1])<=d.year<=int(links[0][2]):continue
+        # The public table uses European local times; missing/invalid periods are not inferred.
+        parts=c[6].split(',');periods=[pair(*x.split(':')) if re.fullmatch(r'\d+:\d+',x) else None for x in parts[:3]]
+        if len(periods)!=3 or any(x is None for x in periods):continue
+        r=record(links[0][3],d.timestamp(),c[2],c[3],pair(sc[1],sc[2]),periods,bool(sc[3]))
+        if r and all(k in r['stats'][0] for k in ('reg','p1','p2','p3')):out.append(r)
+    return out
+def hockeylive(f,n):
+    path=HL_PATHS[f['leagueId']];year=season_year(date.fromisoformat(f['date']))
+    # League team list is authoritative for the competition; preserve exact identities, never fuzzy-pick.
+    urls=hl_team_urls(fetch(HL_BASE+'/'+path+'/teams/',ttl=3600,html=True),path,year)
+    chosen=[]
+    for name in (f['home'],f['away']):
+        found=[u for u,names in urls.items() if any(variants(name)&variants(a) for a in names)]
+        if len(found)!=1:raise HockeyError('HockeyLive: brak jednoznacznego klubu '+name+'.')
+        chosen.append((found[0],name))
+    if chosen[0]==chosen[1]:raise HockeyError('HockeyLive: niejednoznaczne drużyny.')
+    def read(item):
+        u,name=item
+        html=fetch(HL_BASE+u,ttl=900,html=True)
+        rows=hl_records(html,path)
+        if not rows and '/team/' in u and not u.startswith('/team/'):
+            # Some season-scoped pages only link to the global team history.
+            links=hl_team_urls(html,path,year)
+            found=[p for p,labels in links.items() if p.startswith('/team/') and any(variants(name)&variants(a) for a in labels)]
+            if len(found)==1:rows=hl_records(fetch(HL_BASE+found[0],ttl=900,html=True),path)
+        return rows
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a,b=list(pool.map(read,chosen))
+    rows={}
+    for r in a+b:
+        prior=rows.get(r['id'])
+        if prior and (prior['names']!=r['names'] or prior['kickoff']!=r['kickoff'] or prior['stats']!=r['stats']):
+            raise HockeyError('HockeyLive: niezgodne wyniki źródłowe.')
+        rows[r['id']]=r
+    if not rows:raise HockeyError('HockeyLive: brak potwierdzonych wyników ligowych.')
+    return list(rows.values())
 def load_league(f,n):
     code=f['leagueId'];day=date.fromisoformat(f['date']); year=season_year(day);now=time.time()
+    if code in HL_PATHS:return hockeylive(f,n)
+    if code in LEAGUES and not LEAGUES[code][3] or code not in LEAGUES:raise HockeyError('Brak potwierdzonego darmowego źródła historii dla tej ligi.')
     if code=='hockey.cz':
         end=min(day,datetime.now(sb.WARSAW).date())
         rows=[]
