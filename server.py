@@ -19,6 +19,7 @@ import hockey_coupons
 import football_discovery
 import app_auth
 import football_open_history as open_history
+import football_lnfa as lnfa
 from football_leagues import EXTRA_ESPN, EXTRA_LABELS, EXTRA_CUP_HISTORY
 
 # Public mode is the owner's requested default. Login can be restored
@@ -1399,7 +1400,7 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path=='/api/superbet/quotes':
                 day=date.fromisoformat(val('date')); today=datetime.now(WARSAW).date()
                 if not today<=day<=today+timedelta(days=7):raise ValueError()
-                if league in open_history.FOLDERS:
+                if league in open_history.FOLDERS or league==lnfa.LEAGUE:
                     fid=val('id')
                     if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
                     f=next((x for x in superbet_odds.extra_fixtures(day) if x['id']==fid and x['leagueId']==league),None)
@@ -1422,12 +1423,12 @@ class Handler(BaseHTTPRequestHandler):
                 d=date.fromisoformat(val('date')); n=int(val('n','10'))
                 today=datetime.now(WARSAW).date()
                 if not today<=d<=today+timedelta(days=7) or not 5<=n<=60:raise ValueError()
-                if league in open_history.FOLDERS:
+                if league in open_history.FOLDERS or league==lnfa.LEAGUE:
                     fid=val('id')
                     if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
                     f=next((x for x in superbet_odds.extra_fixtures(d) if x['id']==fid and x['leagueId']==league),None)
                     if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
-                    data=open_history.history(f,n,today=today)
+                    data=(lnfa.history if league==lnfa.LEAGUE else open_history.history)(f,n,today=today)
                     if not superbet_odds.upcoming(f):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
                 else:
                     fid=int(val('id'))

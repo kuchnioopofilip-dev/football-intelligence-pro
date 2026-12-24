@@ -71,6 +71,7 @@ SCHEDULE_ONLY = {
     'sb.ksa.supercup': ('Arabia Saudyjska','Superpuchar','Arabia Saudyjska','Arabia Saudyjska - Superpuchar'),
     'sb.gre.cup': ('Grecja','Puchar Grecji','Grecja','Grecja - Puchar'),
     'sb.tur.cup': ('Turcja','Puchar Turcji','Turcja','Turcja - Puchar'),
+    'sb.alg.2': ('Algieria','Ligue 2 – obie grupy','Algieria','Algieria - Ligue 2'),
     'sb.egy.1': ('Egipt','Premier League','Egipt','Egipt - Premier League'),
     'sb.sco.3': ('Szkocja','League One','Szkocja','Szkocja - League 1'),
     'sb.sco.4': ('Szkocja','League Two','Szkocja','Szkocja - League 2'),

@@ -117,7 +117,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
 (function(){
  const root=$('footballCoupons');if(!root)return;
  const options=(values,current)=>values.map(v=>'<option value="'+esc(String(v))+'" '+(v===current?'selected':'')+'>'+v+'</option>').join('');
- root.innerHTML='<div class="card nbc-head"><h2>Kupony piłkarskie</h2><p class="muted">Historia ESPN i zapasowe <a href="https://github.com/oladeeayo/open-matchday" target="_blank" rel="noopener noreferrer">open-matchday</a> · kursy Superbet PL. Ostatnie odczyty pozostają widoczne po wygaśnięciu kursu.</p><div class="grid">'+
+ root.innerHTML='<div class="card nbc-head"><h2>Kupony piłkarskie</h2><p class="muted">Historia ESPN i zapasowe <a href="https://github.com/oladeeayo/open-matchday" target="_blank" rel="noopener noreferrer">open-matchday</a> i <a href="https://lnfa.dz/en/calendar" target="_blank" rel="noopener noreferrer">LNFA (Algieria)</a> · kursy Superbet PL. Ostatnie odczyty pozostają widoczne po wygaśnięciu kursu.</p><div class="grid">'+
   '<div><label for="fcDate">Data meczów (Polska)</label><input id="fcDate" type="date"></div>'+
   '<div><label for="fcRange">Zakres meczów</label><select id="fcRange"><option value="1">Wybrany dzień</option><option value="3" selected>3 dni od daty</option><option value="7">7 dni od daty</option></select></div>'+
   '<div><label for="fcLeague">Liga</label><select id="fcLeague"><option value="all">Wszystkie dostępne ligi</option>'+Object.entries(fcLeagues()).map(([v,n])=>'<option value="'+esc(v)+'">'+esc(n)+(Object.hasOwn(fcBackupLeagues,v)?' (historia ligowa)':'')+'</option>').join('')+'</select></div>'+
@@ -184,7 +184,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+esc(t.title)+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+'</p>'+
      (b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+b.legs.map(leg).join(''):'<p class="muted">Brak aktualnych typów do zestawu z wybranymi filtrami.</p>')+'</div>';
-   }).join('')+'</div>'+nbcAllLinesSummary(saved,config.hit,'fc',true,config.minOdds)+'<p class="muted">Dla rynku meczowego wymagamy wybranego pokrycia danych i odsetka trafień w ostatnich '+config.n+' meczach każdej drużyny. Dla zawodnika: ostatnie '+config.n+' potwierdzonych występów. Kadra nie gwarantuje udziału. Zapasowe open-matchday obejmuje dostępne mecze ligowe, również przed pucharami. Nie zawiera zweryfikowanej historii zawodników ani automatycznego rozliczenia tych spotkań w rejestrze ESPN. Zachowujemy poprzednie odczyty do rozpoczęcia meczu. Do zestawów trafiają wyłącznie potwierdzone, aktualne kursy. Trafienia historyczne nie gwarantują wyniku, a kurs łączny jest iloczynem cen.</p></div>';
+   }).join('')+'</div>'+nbcAllLinesSummary(saved,config.hit,'fc',true,config.minOdds)+'<p class="muted">Dla rynku meczowego wymagamy wybranego pokrycia danych i odsetka trafień w ostatnich '+config.n+' meczach każdej drużyny. Dla zawodnika: ostatnie '+config.n+' potwierdzonych występów. Kadra nie gwarantuje udziału. Źródła zapasowe open-matchday i LNFA obejmują dostępne mecze ligowe, również przed pucharami. Nie zawiera zweryfikowanej historii zawodników ani automatycznego rozliczenia tych spotkań w rejestrze ESPN. Zachowujemy poprzednie odczyty do rozpoczęcia meczu. Do zestawów trafiają wyłącznie potwierdzone, aktualne kursy. Trafienia historyczne nie gwarantują wyniku, a kurs łączny jest iloczynem cen.</p></div>';
    while(allShown<Math.min(count,filtered.length))showMoreLines();
    if(!filtered.length)showMoreLines();
    nbcRankRestoreFocus('fc',focus);
@@ -311,7 +311,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    const offer=await callApi('superbet/quotes',{date:f.date,id:f.id,league:f.leagueId});
    if(my!==seq)return false;
    if(!offer||typeof offer.matched!=='boolean'||offer.matched&&!Array.isArray(offer.quotes))throw Error('Niekompletna odpowiedź.');
-   it.offer=offer;it.error='';it.status=offer.matched?(offer.quotes||[]).length+' zweryfikowanych kursów · '+(it.analysis?'Historia gotowa.':'Oczekiwanie na historię ESPN.'):(offer.reason||'Brak aktywnej oferty.');
+   it.offer=offer;it.error='';it.status=offer.matched?(offer.quotes||[]).length+' zweryfikowanych kursów · '+(it.analysis?'Historia gotowa.':'Oczekiwanie na historię '+(f.historySource||'ESPN')+'.'):(offer.reason||'Brak aktywnej oferty.');
    if(it.analysis)recompute(f);else markUnconfirmed(it);
    return nbcOfferFresh(offer,f);
   }catch(e){if(my===seq){if(it.offer)it.offer={...it.offer,matched:false};markUnconfirmed(it);it.error='Superbet: '+e.message;autoRetryAt=Date.now()+90000;}return false;}
@@ -322,7 +322,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    const d=await callApi('football/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
    if(my!==seq)return;
    if(fcKey(d.fixture||{})!==fcKey(f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa open-matchday: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa '+f.historySource+': '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia ESPN')+': '+e.message;}
  }
  function done(){

@@ -11,6 +11,7 @@ import re
 import time
 import superbet_public as sb
 import football_open_history as history
+import football_lnfa as lnfa
 
 def league_valid(code):
     return code in sb.LEAGUES or code in sb.SCHEDULE_ONLY or bool(re.fullmatch(r'football[.]sb[.][1-9]\d{0,8}[.][1-9]\d{0,8}',str(code)))
@@ -42,6 +43,7 @@ def offered(day,days,labels,now=None):
         country,name=(sb.SCHEDULE_ONLY[code][:2] if code in sb.SCHEDULE_ONLY else (key[0].title(),labels.get(code,key[1].title())))
         f={'id':'sb-'+str(eid),'sbEventId':str(eid),'leagueId':code,'league':name,'country':country,'home':home,'away':away,'kickoff':kick,'date':local.date().isoformat(),'time':local.strftime('%H:%M'),'finished':False,'status':'STATUS_SCHEDULED','scheduleOnly':True,'analysisAvailable':False,'auditAvailable':False}
         if code in history.FOLDERS:f={**history.fixture_meta(f),'analysisAvailable':True}
+        elif code==lnfa.LEAGUE:f=lnfa.fixture_meta(f)
         out.append((r,f))
     counts=Counter(f['id'] for _,f in out)
     # Don't silently keep ambiguous duplicate event IDs.
@@ -52,7 +54,7 @@ def schedule(day,league,days,preview,labels,espn_events,fixture_info):
     groups=defaultdict(list);opts={}
     for r,f in pairs:
         k=f['leagueId'];groups[k].append((r,f))
-        op=opts.setdefault(k,{'id':k,'label':labels.get(k,f['league']+' ('+f['country']+')' if k in sb.SCHEDULE_ONLY else f['league']),'count':0,'firstDate':f['date'],'analysisAvailable':k in sb.LEAGUES or k in history.FOLDERS})
+        op=opts.setdefault(k,{'id':k,'label':labels.get(k,f['league']+' ('+f['country']+')' if k in sb.SCHEDULE_ONLY else f['league']),'count':0,'firstDate':f['date'],'analysisAvailable':k in sb.LEAGUES or k in history.FOLDERS or k==lnfa.LEAGUE})
         op['count']+=1
     chosen=groups if league=='all' else {league:groups.get(league,[])}
     unavailable=[]
@@ -95,4 +97,4 @@ def schedule(day,league,days,preview,labels,espn_events,fixture_info):
         with ThreadPoolExecutor(max_workers=4) as pool:
             parts=list(pool.map(resolve,chosen.items()))
         matches=[f for fs,_ in parts for f in fs];unavailable=[err for _,err in parts if err]
-    return {'matches':sorted(matches,key=lambda f:f['kickoff']),'provider':'Superbet PL + ESPN + open-matchday','leaguesChecked':len(opts),'leagueOptions':list(opts.values()),'unavailable':unavailable}
+    return {'matches':sorted(matches,key=lambda f:f['kickoff']),'provider':'Superbet PL + ESPN + open-matchday + LNFA','leaguesChecked':len(opts),'leagueOptions':list(opts.values()),'unavailable':unavailable}
