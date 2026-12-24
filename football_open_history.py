@@ -5,6 +5,7 @@ Only completed domestic league games before the scan day are used. Missing
 stats remain missing; cup analyses are explicitly labelled league form.
 Data attribution: https://github.com/oladeeayo/open-matchday
 """
+from football_expanded_catalog import EXPANDED_FOLDERS, EXPANDED_CUPS
 import csv
 import io
 import re
@@ -27,7 +28,8 @@ FOLDERS = {
     'sb.tur.cup': ('TUR_1_super-lig', 'TUR_2_1-lig'),
     'sb.gre.cup': ('GRE_1_super-league', 'GRE_2_super-league-2'),
 }
-CUPS = {'sb.ksa.supercup', 'sb.tur.cup', 'sb.gre.cup'}
+FOLDERS.update(EXPANDED_FOLDERS)
+CUPS = {'sb.ksa.supercup', 'sb.tur.cup', 'sb.gre.cup'} | EXPANDED_CUPS
 # Explicit same-club spelling variants confirmed in the two sources. Do not
 # remove arbitrary words or fuzzy-match (e.g. reserve squads are different).
 ALIASES = {
@@ -42,6 +44,30 @@ ALIASES = {
     'hamilton academical': 'hamilton', 'elgin city': 'elgin',
     'forfar athletic': 'forfar', 'stirling albion': 'stirling',
 }
+# Exact, observed spelling pairs between Superbet and current public CSV teams.
+ALIASES.update({team(k):team(v) for k,v in {
+ 'al ittifaq maqaba':'al ittifaq','malkiya club':'malkia',
+ 'ayutthaya united':'ayutthaya utd','bg pathum united':'pathum united','bangkok united':'bangkok utd','buriram united':'buriram','chiangrai united':'chiangrai utd','rasisalai united':'rasisalai utd','ratchaburi mitr phol':'ratchaburi',
+ 'borneo samarinda':'borneo','garuda yaksa':'garudayaksa','isen mulang fc':'isenmulang kalteng','persebaya surabaya':'persebaya','persita tangerang':'persita',
+ 'abo qair semads':'abu qir semad','al ittihad al sakandary':'al ittihad','al mokawloon':'arab contractors',
+ 'dinamo city tirana':'dinamo city','egnatia rrogozhine':'egnatia','teuta durres':'teuta',
+ 'al nasr dubai':'al nasr','shabab al ahli':'shabab al ahli dubai',
+ 'billericay town':'billericay','braintree town':'braintree','chelmsford city':'chelmsford','chesham united':'chesham','Dagenham & Redbridge':'Dag & Red','Torquay United':'Torquay','Truro City':'Truro','dorking wanderers':'dorking','dover athletic':'dover','ebbsfleet united':'ebbsfleet','farnham town':'farnham','folkestone invicta':'folkestone','hemel hempstead town':'hemel hempstead','maidenhead united':'maidenhead','maidstone united':'maidstone','slough town':'slough','tonbridge angels':'tonbridge',
+ 'airbus uk broughton':'airbus','barry town united':'barry','briton ferry llansawel':'briton ferry','caernarfon town':'caernarfon','connah s quay nomads':'connahs q','flint town united':'flint','haverfordwest county':'haverfordwest','holywell town':'holywell','the new saints':'tns','trefelin bgc':'trefelin',
+ 'the spartans':'spartans','bala town':'bala','brickfield rangers':'brickfield','buckley town':'buckley','cpd bangor city 1876':'bangor 1876','denbigh town':'denbigh','gresford athletic':'gresford','holyhead hotspur':'holyhead','ruthin town':'ruthin',
+ 'avs':'afs','academica coimbra':'academica','felgueiras 1932':'felgueiras','scu torreense':'torreense','sporting lizbona b':'sporting cp b','uniao de leiria':'leiria',
+ 'banbury united':'banbury','bromsgrove sporting':'bromsgrove','hitchin town':'hitchin','kettering town':'kettering','rc warwick':'racing club warwick','redditch united':'redditch','rushall olympic':'rushall','stratford town':'stratford',
+ 'basingstoke town':'basingstoke','bath city':'bath','bracknell town':'bracknell','chippenham town':'chippenham','evesham united':'evesham','frome town':'frome','gloucester city':'gloucester','hanworth villa':'hanworth','Havant & Waterlooville':'Havant & W','poole town':'poole','taunton town':'taunton','wimborne town':'wimborne',
+ 'bedford town':'bedford','harborough town':'harborough','hednesford town':'hednesford','kings lynn town':'king s lynn','scarborough athletic':'scarborough','spennymoor town':'spennymoor','Telford United':'AFC Telford','worksop town':'worksop',
+ 'al arabi':'al arabi','al arabi irbid':'al arabi','al baqaa':'al buqaa',
+ 'Eastern SC':'Eastern AA','Lee Man FC':'Lee Man Warriors','Kuwait SC':'Al Kuwait',
+ 'bnei sakhnin':'sakhnin','hapoel beer sheva':'h beer sheva','hapoel ironi kiryat shmona':'kiryat shmona','hapoel ramat gan':'hap ramat gan','maccabi netanya':'netanya',
+ 'chapelton maroons':'chapelton','molynes united':'molynes','montego bay united':'montego bay',
+ 'aberystwyth town':'aberystwyth','caerphilly athletic':'caerphilly','llanelli town':'llanelli','pontardawe town':'pontardawe','pontypridd town':'pontypridd','treowen stars':'treowen',
+ 'difaa hassani jadidi':'difaa el jadidi','ittihad riadi tanger':'ir tanger','mat tetouan':'moghreb tetouan','maghreb de fes':'maghreb fez','rs berkane':'berkane','us amal tiznit':'amal tiznit','widad sportive tamara':'widad temara','wydad casablanca':'wydad ac',
+ 'al jolan':'al golan','al garaf':'al gharraf','gas alshimal':'ghaz al shamal','karbalaa':'karbala',
+ 'corum fk':'corum',
+}.items()})
 _LOCK = threading.RLock()
 _CACHE = {}
 _TTL = 6 * 3600

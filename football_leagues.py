@@ -75,3 +75,6 @@ SCHEDULE_ONLY = {
     'sb.sco.3': ('Szkocja','League One','Szkocja','Szkocja - League 1'),
     'sb.sco.4': ('Szkocja','League Two','Szkocja','Szkocja - League 2'),
 }
+
+from football_expanded_catalog import EXPANDED_SCHEDULE
+SCHEDULE_ONLY.update(EXPANDED_SCHEDULE)
