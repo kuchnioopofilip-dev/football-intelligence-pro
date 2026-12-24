@@ -48,9 +48,11 @@
    for(const control of form.querySelectorAll('select,input')){const label=control.parentElement?.querySelector('label');if(label&&control.id&&!label.htmlFor)label.htmlFor=control.id;}
    const rail=document.createElement('div');rail.className='fi-coupon-rail';rail.setAttribute('role','group');rail.setAttribute('aria-label','Przejdź do części analizy');
    const keys=[['settings','Filtry'],['coverage','Pokrycie'],['sets','Zestawy'],['rank','Lista typów']];
-   function target(key){return key==='settings'?form:key==='coverage'?cards.querySelector('.ct-coverage'):key==='sets'?$(prefix+'Sets'):$(prefix+'AllLines');}
+   const valueTab=$(prefix+'ValueTab'),valueHome=$(prefix+'ValueHome'),valuePanel=$(prefix+'ValuePanel');
+   if(valueTab){keys.push(['value','Value']);rail.style.gridTemplateColumns='repeat(5,minmax(0,1fr))';}
+   function target(key){return key==='value'?valuePanel:key==='settings'?form:key==='coverage'?cards.querySelector('.ct-coverage'):key==='sets'?$(prefix+'Sets'):$(prefix+'AllLines');}
    function sync(){for(const b of rail.querySelectorAll('button')){b.disabled=!target(b.dataset.fiJump);}}
-   for(const [key,label] of keys){const b=document.createElement('button');b.type='button';b.dataset.fiJump=key;b.textContent=label;b.onclick=()=>{const dest=target(key);if(!dest)return;dest.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};rail.append(b);}
+   for(const [key,label] of keys){const b=document.createElement('button');b.type='button';b.dataset.fiJump=key;b.textContent=label;b.onclick=()=>{if(key==='value')valueTab?.click();else if(key!=='settings'&&valuePanel&&!valuePanel.hidden)valueHome?.click();const dest=target(key);if(!dest)return;dest.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};rail.append(b);}
    root.insertBefore(rail,form);sync();new MutationObserver(sync).observe(cards,{childList:true,subtree:true});
   }
  }
