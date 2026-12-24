@@ -54,3 +54,15 @@ test('NBA minimum odds and hit rate are inclusive AND filters; lowering either r
  assert.match(restored.$('nbcAllLinesRows').innerHTML,/Brak typów/);
  assert.doesNotMatch(restored.$('nbcCards').innerHTML,/class="nbc-odds"/);
 });
+
+test('NBA Value tabs use current quotes, preserve filters and can return to coupon list',async()=>{
+ session.clear();const clock={now:start},v=view(clock,false,[quote,{...quote,price:1.1,selection:'10+ alternative',marketId:'test2'}]);
+ await v.$('nbcStart').onclick();v.$('nbcValueTab').onclick();
+ assert.equal(v.$('nbcValuePanel').hidden,false);assert.equal(v.$('nbcValuepositiveCount').textContent,'1');assert.equal(v.$('nbcValuenegativeCount').textContent,'1');assert.match(v.$('nbcValueRows').innerHTML,/Value netto/);
+ v.$('nbcValuenegative').onclick();assert.match(v.$('nbcValueRows').innerHTML,/1,10/);
+ v.$('nbcMinOdds').value='1,50';v.$('nbcMinOdds').oninput();assert.equal(v.$('nbcValuenegativeCount').textContent,'0');
+ v.$('nbcMinOdds').value='1,00';v.$('nbcMinOdds').oninput();assert.equal(v.$('nbcValuenegativeCount').textContent,'1');
+ v.$('nbcValueHome').onclick();assert.equal(v.$('nbcValuePanel').hidden,true);assert.match(v.$('nbcCards').innerHTML,/Wszystkie typy od 60% \(2\)/);
+ v.$('nbcValueTab').onclick();clock.now=kickoff*1000;v.tick();assert.equal(v.$('nbcValuepositiveCount').textContent,'0');assert.equal(v.$('nbcValuenegativeCount').textContent,'0');
+ assert.equal(v.calls.history,1);
+});

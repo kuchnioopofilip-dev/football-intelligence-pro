@@ -153,3 +153,72 @@ function ctSettle(r,out){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();check();}});
  setTimeout(()=>{render();check();},1200);setInterval(check,300000);
 })();
+
+/* Value for NBA and hockey: use the same net-EV convention as football.
+   The estimate is the existing smoothed historical rate, not a calibrated forecast. */
+const ctValueKinds=['positive','neutral','negative'];
+const ctValueNames={positive:'Value dodatnie',neutral:'Value zerowe',negative:'Value ujemne'};
+function ctValueMetrics(row,factor){
+ if(!Number.isInteger(row.hits)||!Number.isInteger(row.n)||row.n<1||row.hits<0||row.hits>row.n||!Number.isFinite(row.odds)||row.odds<=1||!Number.isFinite(factor)||factor<=0||factor>1)return null;
+ const p=(row.hits+1)/(row.n+2);
+ return {p,fair:1/p,breakEven:1/(p*factor),implied:1/row.odds,ev:p*row.odds-1,net:p*row.odds*factor-1};
+}
+function ctValuePartition(rows,now,config,{factor,band,minPositive}){
+ const result=Object.fromEntries(ctValueKinds.map(k=>[k,[]]));
+ if(!config)return result;
+ for(const row of rows){
+  if(!nbcFresh(row,now)||!ctPass(row,config.hit)||!ctPassOdds(row,config.minOdds))continue;
+  const m=ctValueMetrics(row,factor);if(!m)continue;
+  const k=m.net>band+1e-12?'positive':m.net< -band-1e-12?'negative':'neutral';
+  if(k==='positive'&&m.net+1e-12<minPositive)continue;
+  result[k].push({row,m});
+ }
+ for(const k of ctValueKinds)result[k].sort((a,b)=>b.m.net-a.m.net||b.m.p-a.m.p||a.row.fixture.kickoff-b.row.fixture.kickoff);
+ return result;
+}
+function ctValueMarkup(prefix,sport){
+ const id=s=>prefix+'Value'+s;
+ return '<div class="card sv-tabs" role="group" aria-label="Widok analizy"><button type="button" class="primary" id="'+id('Home')+'" aria-pressed="true">Kupony i lista</button><button type="button" id="'+id('Tab')+'" aria-pressed="false" aria-controls="'+id('Panel')+'">Value '+esc(sport)+'</button></div>'+
+ '<div class="card sv-panel" id="'+id('Panel')+'" hidden><h2>Value '+esc(sport)+' · Superbet PL</h2><p class="muted">Przedmeczowe kursy zgodne z filtrami powyżej. Szansa szacunkowa z historii (trafienia + 1) / (próby + 2), nie gwarancja przyszłego wyniku.</p>'+
+ '<div class="grid sv-controls"><div><label for="'+id('Factor')+'">Stawka mnożona przez kurs (%)</label><input id="'+id('Factor')+'" type="number" min="1" max="100" step="0.5" value="88"></div><div><label for="'+id('Min')+'">Min. value dodatnie (%)</label><input id="'+id('Min')+'" type="number" min="0" max="1000" step="0.5" value="0"></div><div><label for="'+id('Band')+'">Strefa zera (± p.p.)</label><input id="'+id('Band')+'" type="number" min="0" max="100" step="0.1" value="0.5"></div></div>'+
+ '<div class="sv-tiles" role="group" aria-label="Kategoria Value">'+ctValueKinds.map(k=>'<button type="button" class="sv-tile sv-'+k+'" id="'+id(k)+'" aria-pressed="'+(k==='positive')+'"><strong>'+ctValueNames[k]+'</strong><span id="'+id(k+'Count')+'">0</span></button>').join('')+'</div>'+
+ '<label for="'+id('Search')+'">Szukaj meczu, zawodnika lub rynku</label><input id="'+id('Search')+'" type="search" placeholder="np. punkty, gole, drużyna">'+
+ '<p id="'+id('Status')+'" class="muted" role="status" aria-live="polite"></p><div id="'+id('Rows')+'"></div><div class="actions"><button type="button" id="'+id('More')+'" hidden>Pokaż kolejne 50</button></div></div>';
+}
+function ctValuePanel(prefix){
+ const el=s=>$(prefix+'Value'+s),storageKey='fi-sports-value-v1-'+prefix;
+ let rows=[],config=null,running=false,active=false,kind='positive',shown=50,lastSig='',search='';
+ const defaults={Factor:88,Min:0,Band:0.5};
+ let saved={};try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};}catch{}
+ active=saved.active===true;kind=ctValueKinds.includes(saved.kind)?saved.kind:'positive';
+ for(const key of Object.keys(defaults))el(key).value=String(Number.isFinite(saved[key])?saved[key]:defaults[key]);
+ function read(){
+  const out={};for(const [key,lo,hi] of [['Factor',1,100],['Min',0,1000],['Band',0,100]]){const v=el(key).value;if(String(v).trim()===''||!Number.isFinite(Number(v))||Number(v)<lo||Number(v)>hi)return null;out[key]=Number(v);}return out;
+ }
+ function save(){try{const v=read();if(v)localStorage.setItem(storageKey,JSON.stringify({...v,active,kind}));}catch{}}
+ function pressed(node,on){node.setAttribute?.('aria-pressed',String(on));}
+ function visibility(){el('Panel').hidden=!active;pressed(el('Tab'),active);pressed(el('Home'),!active);el('Tab').className=active?'primary':'';el('Home').className=active?'':'primary';}
+ const num=v=>v.toFixed(2).replace('.',','),pct=v=>num(v*100)+'%',signed=v=>(v>0?'+':'')+pct(v);
+ function rowHtml({row:c,m}){
+  const f=c.fixture,title=c.label||[c.player,nbcLegName(c)].filter(Boolean).join(' · '),when=new Date(c.fetchedAt).toLocaleTimeString('pl-PL',{timeZone:'Europe/Warsaw',hour:'2-digit',minute:'2-digit'});
+  const stats=[['Szansa szacunkowa',pct(m.p)],['Trafienia w historii',c.hits+'/'+c.n+' · '+pct(c.hits/c.n)],['Kurs modelowy',num(m.fair)],['Kurs rentowności',num(m.breakEven)],['Szansa z kursu',pct(m.implied)],['Value bez mnożnika',signed(m.ev)]];
+  const sample=(c.samples||[]).length>1?'<p class="muted sv-samples">'+c.samples.map(s=>esc(s.label)+': '+s.hits+'/'+s.n).join(' · ')+' · użyto słabszej próby.</p>':'';
+  return '<article class="sv-row"><p class="muted sv-match">'+esc(f.home)+' – '+esc(f.away)+' · '+esc(f.date||'')+' '+esc(f.time||'')+'</p><div class="sv-row-head"><strong>'+esc(title)+'</strong><div><small>Kurs Superbet</small><b>'+num(c.odds)+'</b></div></div><div class="sv-net sv-'+kind+'"><span>Value netto</span><strong>'+signed(m.net)+'</strong></div><div class="sv-metrics">'+stats.map(([name,value])=>'<div><small>'+name+'</small><b>'+value+'</b></div>').join('')+'</div>'+sample+'<p class="muted sv-source">'+esc(c.marketName||c.market||'')+' · '+esc(c.selection||'')+' · Odczyt '+esc(when)+' (PL)</p></article>';
+ }
+ function paint(force=false){
+  const v=read(),now=Date.now(),buckets=v?ctValuePartition(rows,now,config,{factor:v.Factor/100,band:v.Band/100,minPositive:v.Min/100}):Object.fromEntries(ctValueKinds.map(k=>[k,[]]));
+  const sig=JSON.stringify([v,config?.hit,config?.minOdds,config?.n,running,kind,shown,search,ctValueKinds.map(k=>buckets[k].map(({row:c})=>[c.fixture.kickoff,c.fixture.home,c.fixture.away,c.player,c.label,c.stat,c.threshold,c.direction,c.selection,c.odds,c.hits,c.n,c.fetchedAt]))]);
+  if(!force&&sig===lastSig)return;lastSig=sig;
+  for(const k of ctValueKinds){el(k+'Count').textContent=String(buckets[k].length);pressed(el(k),k===kind);}
+  const q=search.trim().toLowerCase(),list=buckets[kind].filter(({row:c})=>!q||[c.fixture.home,c.fixture.away,c.player,c.label,c.market,c.marketName,c.selection,c.stat,c.label||nbcLegName(c)].filter(Boolean).join(' ').toLowerCase().includes(q));
+  const total=ctValueKinds.reduce((n,k)=>n+buckets[k].length,0);
+  el('Status').textContent=!v?'Uzupełnij prawidłowe ustawienia Value.':!config?'Uruchom analizę powyżej, aby zobaczyć Value.':(running?'Analiza trwa. ':'')+total+' aktualnych linii w kategoriach · '+ctValueNames[kind]+': '+list.length+' · min. '+Math.round(config.hit*100)+'% trafień · kurs od '+ctOddsLabel(config.minOdds)+'.'+(!total?' Brak aktualnych linii lub kursy wymagają odświeżenia.':'');
+  if(active){el('Rows').innerHTML=list.slice(0,shown).map(rowHtml).join('')||'<p class="muted">Brak wyników w tej kategorii przy wybranych filtrach.</p>';el('More').hidden=list.length<=shown;}
+ }
+ for(const key of Object.keys(defaults))el(key).oninput=()=>{shown=50;save();paint(true);};
+ for(const k of ctValueKinds)el(k).onclick=()=>{kind=k;shown=50;save();paint(true);};
+ el('Search').oninput=()=>{search=el('Search').value;shown=50;paint(true);};el('More').onclick=()=>{shown+=50;paint(true);};
+ el('Tab').onclick=()=>{active=true;visibility();save();paint(true);};el('Home').onclick=()=>{active=false;visibility();save();};
+ visibility();paint(true);
+ return {update(next,c,busy){rows=next;config=c;running=busy;paint();},clear(){rows=[];config=null;running=false;shown=50;paint(true);}};
+}

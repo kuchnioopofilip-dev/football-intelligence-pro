@@ -238,3 +238,18 @@ test('ranking is a visible region, not an app-view section hidden by global CSS'
  const football={...base,player:null,stat:'corners',label:'Powyżej 8,5 rzutów rożnych'};
  assert.equal(ctx.nbcRankMatches([football],'rożnych').length,1);
  });
+
+test('sports Value uses smoothed history, net stake factor and the same three categories as football',()=>{
+ const make=(odds,hits=6,extra={})=>({fixture:nbaFixture,odds,hits,n:10,offerKickoff:kickoff,fetchedAt:date,...extra});
+ const config={hit:.6,minOdds:1.5},options={factor:.88,band:.005,minPositive:0};
+ const neutral=12/(7*.88),positive=make(2.5),negative=make(1.5);
+ const m=ctx.ctValueMetrics(positive,.88);
+ assert.ok(Math.abs(m.p-7/12)<1e-12);assert.ok(Math.abs(m.net-(7/12*2.5*.88-1))<1e-12);assert.ok(Math.abs(m.breakEven-neutral)<1e-12);
+ const rows=[positive,make(neutral),negative,make(4,5),make(1.49),make(5,6,{unconfirmed:true}),make(5,6,{fetchedAt:new Date(now-181000).toISOString()}),make(5,6,{fixture:{...nbaFixture,kickoff:now/1000-1}})];
+ const result=ctx.ctValuePartition(rows,now,config,options);
+ assert.equal(result.positive.length,1);assert.equal(result.neutral.length,1);assert.equal(result.negative.length,1);
+ const stricter=ctx.ctValuePartition(rows,now,config,{...options,minPositive:.4});
+ assert.equal(stricter.positive.length,0);assert.equal(stricter.neutral.length,1);assert.equal(stricter.negative.length,1);
+ assert.equal(ctx.ctValuePartition(rows,now,{...config,hit:.7},options).positive.length,0);
+ assert.ok(ctx.ctValueMetrics(make(2,10),1).p<1);
+});

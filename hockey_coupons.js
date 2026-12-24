@@ -81,7 +81,8 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   ctOddsControl('hc')+
   '<div><label for="hcStat">Rodzaj statystyki</label><select id="hcStat">'+Object.entries(hcCategories).map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></div></div>'+
   ctControls('hc','hockey')+'<div class="actions"><button id="hcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="hcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="hcRefresh" type="button" disabled>Odśwież same kursy</button><button id="hcStop" type="button" disabled>Przerwij</button></div><progress id="hcProgress" max="1" value="0"></progress><p id="hcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
-  '<div id="hcCards"></div><div id="hcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="hcMatch">Mecz</label><select id="hcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="hcSearch">Szukaj typu / zawodnika</label><input id="hcSearch" type="search" placeholder="np. gole, tercja, zawodnik"></div></div><p id="hcTotals" class="muted"></p><div id="hcCandidates"></div></div>';
+  ctValueMarkup('hc','hokeja')+'<div id="hcCards"></div><div id="hcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="hcMatch">Mecz</label><select id="hcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="hcSearch">Szukaj typu / zawodnika</label><input id="hcSearch" type="search" placeholder="np. gole, tercja, zawodnik"></div></div><p id="hcTotals" class="muted"></p><div id="hcCandidates"></div></div>';
+ const valueView=ctValuePanel('hc');
  ctRestoreOdds('hc');
  const today=archiveToday();$('hcDate').min=today;$('hcDate').max=archiveDateShift(today,7);$('hcDate').value=today;
  let seq=0,running=false,autoBusy=false,autoRetryAt=0,config=null,games=[],details=new Map(),fingerprint='',lastLegs=[],matchFingerprint='',navigatorFingerprint='',nextExpiry=Infinity,searchTimer=null,opened=new Set(),scheduleWarning='',allLines=[],allShown=0;
@@ -127,6 +128,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   const filter=c=>(stat==='all'||c.stat===stat)&&ctPassOdds(c,config.minOdds);
   const pool=upcoming.flatMap(f=>knownRows(f,now).filter(filter));
   const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
+  valueView.update(fresh,config,running);
   const sig=JSON.stringify([config.date,rangeOf(config),config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[hcKey(f),f.historySource,item(f)?.error,item(f)?.status]),pool.map(c=>[hcKey(c.fixture),rowKey(c),c.label,c.odds,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(sig!==fingerprint){
    const oldRows=[...$('hcCards').querySelectorAll('[data-rank-key]')],anchor=oldRows.find(el=>el.getBoundingClientRect().bottom>80&&el.getBoundingClientRect().top<innerHeight),anchorKey=anchor?.dataset.rankKey,anchorTop=anchor?.getBoundingClientRect().top;
@@ -242,7 +244,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   }catch{/* Invalid cache must never prevent loading or scanning the page. */}
  }
  function reset(){
-  if(running)return;seq++;previewSeq++;fiRankQueries.hc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
+  if(running)return;valueView.clear();seq++;previewSeq++;fiRankQueries.hc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
   $('hcCards').innerHTML='';$('hcCandidates').innerHTML='';$('hcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('hcNavigator').hidden=true;$('hcRefresh').disabled=true;$('hcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';
  }
  for(const id of ['hcDate','hcRange','hcLeague','hcN','hcVenue','hcMinutes','hcCoverage'])$(id).onchange=reset;

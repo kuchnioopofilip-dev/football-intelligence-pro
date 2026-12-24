@@ -89,3 +89,13 @@ test('hockey applies both thresholds to ranking, coupon sets and match navigator
  assert.match(restored.$('hcCards').innerHTML,/Wszystkie typy od 80% \(2\)/);
  assert.equal(v.calls.history,1);assert.equal(v.calls.offers,1);assert.equal(restored.calls.history,0);assert.equal(restored.calls.offers,0);
 });
+
+test('hockey Value uses both team histories, custom settings and live filter updates',async()=>{
+ const clock={now:start},v=view(clock,new Map());await v.$('hcStart').onclick();v.$('hcValueTab').onclick();
+ assert.equal(v.$('hcValuePanel').hidden,false);assert.equal(v.$('hcValuepositiveCount').textContent,'2');assert.match(v.$('hcValueRows').innerHTML,/użyto słabszej próby/);
+ v.$('hcValueMin').value='100';v.$('hcValueMin').oninput();assert.equal(v.$('hcValuepositiveCount').textContent,'0');
+ v.$('hcValueMin').value='0';v.$('hcValueMin').oninput();assert.equal(v.$('hcValuepositiveCount').textContent,'2');
+ v.$('hcMin').value='100';v.$('hcMin').onchange();assert.equal(v.$('hcValuepositiveCount').textContent,'1');
+ v.$('hcMin').value='60';v.$('hcMin').onchange();assert.equal(v.$('hcValuepositiveCount').textContent,'2');
+ v.$('hcValueHome').onclick();assert.equal(v.$('hcValuePanel').hidden,true);assert.match(v.$('hcCards').innerHTML,/Wszystkie typy od 60% \(2\)/);assert.equal(v.calls.history,1);
+});
