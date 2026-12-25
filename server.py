@@ -20,6 +20,7 @@ import football_discovery
 import app_auth
 import football_open_history as open_history
 import football_lnfa as lnfa
+import football_scanner_backup as scanner_backup
 from football_leagues import EXTRA_ESPN, EXTRA_LABELS, EXTRA_CUP_HISTORY
 
 # Public mode is the owner's requested default. Login can be restored
@@ -1412,6 +1413,11 @@ class Handler(BaseHTTPRequestHandler):
                     f=next((x for x in fixtures if int(x['id'])==fid),None)
                     if f is None:raise DataError('Nie znaleziono meczu w terminarzu ESPN.')
                 data=superbet_odds.quotes(f,day,league)
+            elif p.path=='/api/football/scanner-day':
+                d=date.fromisoformat(val('date'))
+                today=datetime.now(WARSAW).date()
+                if not today<=d<=today+timedelta(days=7) or league not in scanner_backup.LEAGUES:raise ValueError()
+                data=scanner_backup.scan_day(d,league,today)
             elif p.path=='/api/football/coupon-fixtures':
                 d=date.fromisoformat(val('date'))
                 today=datetime.now(WARSAW).date()
