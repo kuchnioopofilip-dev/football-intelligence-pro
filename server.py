@@ -1494,7 +1494,7 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path=='/api/nba/analysis':
                 n=int(val('n','10')); mid=val('id')
                 if not 5<=n<=30 or not mid.isdigit(): raise ValueError()
-                data=nba.analyze(date.fromisoformat(val('date')).isoformat(),mid,n)
+                data=nba.analyze(date.fromisoformat(val('date')).isoformat(),mid,n,include_injuries=True)
             elif p.path=='/api/strength/history':
                 data=strength_history(league,date.fromisoformat(val('date')).isoformat())
             elif p.path=='/api/model/history':

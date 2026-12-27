@@ -61,6 +61,7 @@ function nbaRender(){
  const out=$('nbaOutput');
  let html='<div class="card"><h2>'+esc(f.home)+' – '+esc(f.away)+'</h2><p class="muted">'+esc(f.date)+' '+esc(f.time)+' • NBA'+(f.score?' • wynik '+esc(f.score.join(':')):'')+'</p><div class="grid">'+metric('Historia gospodarzy',String(H.length))+metric('Historia gości',String(A.length))+metric('Średnie punkty gospodarzy',nbaNum(nbaMean(H.map(r=>r.pf)).mean))+metric('Średnie punkty gości',nbaNum(nbaMean(A.map(r=>r.pf)).mean))+'</div></div>';
  html+='<div class="card"><h3>Prognozy punktowe</h3><div class="grid"><div><label>Okres</label><select id="nbaPeriod"><option value="FT">Cały mecz (z dogrywką)</option><option value="H1">I połowa</option><option value="H2">II połowa (bez dogrywki)</option>'+[1,2,3,4].map(q=>'<option value="Q'+q+'">Kwarta '+q+'</option>').join('')+'</select></div><div><label>Suma punktów — linia</label><input id="nbaTotal" type="number" step="1"></div><div><label>Handicap gospodarzy (+/-)</label><input id="nbaSpread" type="number" step="1" value="-3.5"></div><div><label>Punkty gospodarzy — linia</label><input id="nbaHomeLine" type="number" step="1"></div><div><label>Punkty gości — linia</label><input id="nbaAwayLine" type="number" step="1"></div></div><div id="nbaPrediction"></div><p class="muted">Model normalny: średnia z wyników własnych i przeciwnika, odchylenie z obserwowanych wyników. Minimum 5 obserwacji każdej drużyny. Linia automatyczna to zaokrąglona średnia modelu, nie kurs bukmachera. Model nie jest jeszcze skalibrowany.</p></div>';
+ html+=nbaInjuryCard(d);
  html+='<div class="card"><h3>Statystyki drużyn</h3><p class="muted">Tylko zaobserwowane dane ESPN; średnia i liczba obserwacji.</p>';
  const keys=[...new Set([...H,...A].flatMap(r=>Object.keys(r.own||{})))].sort();
  if(keys.length)html+='<div class="tablewrap"><table><tr><th>Statystyka</th><th>'+esc(home.name)+'</th><th>n</th><th>'+esc(away.name)+'</th><th>n</th></tr>'+keys.map(k=>{const h=nbaMean(H.map(r=>r.own?.[k])),a=nbaMean(A.map(r=>r.own?.[k]));return '<tr><td>'+esc(nbaLabels[k]||k)+'</td><td>'+nbaNum(h.mean)+'</td><td>'+h.n+'</td><td>'+nbaNum(a.mean)+'</td><td>'+a.n+'</td></tr>';}).join('')+'</table></div>';
@@ -72,6 +73,33 @@ function nbaRender(){
  nbaPrediction(true);nbaPlayersMount();
  const jump=document.createElement('button');jump.className='primary';jump.textContent='Przejdź do statystyk zawodników NBA';jump.style.marginBottom='14px';jump.onclick=()=>$('nbaPlayerOutput').scrollIntoView({block:'start'});out.prepend(jump);
  if(typeof nbpRender==='function'){try{nbpRender(d);}catch(e){console.warn('NBA PRO',e.message);}}
+}
+const nbaInjuryStamp=x=>Number.isFinite(x)?new Date(x*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw',dateStyle:'short',timeStyle:'short'}):'—';
+function nbaInjuryCard(d){
+ const r=d.injuryReport;
+ if(!r)return '';
+ const statuses={Out:'Out · nie gra',Doubtful:'Doubtful · mało prawdopodobny występ',Questionable:'Questionable · niepewny',Probable:'Probable · prawdopodobny występ','Day-To-Day':'Day-To-Day · decyzja przed meczem'};
+ const signed=v=>Number.isFinite(v)?(v>0?'+':'')+nbaNum(v):'—';
+ let html='<div class="card"><h3>Kontuzje i dostępność zawodników</h3><p class="muted">Raport ESPN przed meczem'+(Number.isFinite(r.asOf)?' · '+esc(nbaInjuryStamp(r.asOf))+' czasu PL':'')+'. Status nie jest potwierdzeniem składu na mecz.</p>';
+ if(r.available)html+='<p><b>Korekta przewagi gospodarzy: '+signed(r.marginDelta)+' pkt</b>'+(r.partial?' · częściowa (nie wszystkie absencje można oszacować)':'')+'</p>';
+ else html+='<p class="muted">'+esc(r.reason||'Brak danych do korekty.')+'</p>';
+ for(const team of r.teams||[]){
+  html+='<h4>'+esc(team.name)+'</h4>';
+  if(!team.available){html+='<p class="muted">'+esc(team.reason||'Raport niedostępny.')+'</p>';continue;}
+  html+='<p class="muted">Raport: '+esc(nbaInjuryStamp(team.asOf))+' · '+(Number.isFinite(team.loss)?'Szacowana dodatkowa strata: '+nbaNum(team.loss)+' pkt':'Brak oszacowania')+(team.uncappedLoss>team.loss?' (limit korekty)':'')+'</p>';
+  if(!team.entries?.length){html+='<p>Brak zgłoszonych nieobecności w raporcie ESPN.</p>';continue;}
+  for(const a of team.entries){
+   const color=a.status==='Out'?'#ff929a':a.status==='Probable'?'#9ef2ce':'#f4cb8a';
+   html+='<div class="pair" style="align-items:flex-start;gap:12px"><div style="min-width:0;flex:1"><b>'+esc(a.name)+'</b><div style="font-size:13px;font-weight:650;color:'+color+'">'+esc(statuses[a.status]||a.status)+(a.reason?' · '+esc(a.reason):'')+'</div><small>'+esc(a.matchSpecific?'Status z notatki o tym meczu. ':'')+(Number.isFinite(a.played)?'Występy w zweryfikowanej próbie: '+a.played+'/'+a.sample+'. ':'')+(Number.isFinite(a.avgMinutes)?'Śr. '+nbaNum(a.avgMinutes)+' min · '+nbaNum(a.avgPoints)+' pkt. ':'')+(a.limitation?esc(a.limitation):'')+'</small>'+(a.note?'<details style="margin-top:5px"><summary class="muted">Źródłowa notatka ESPN</summary><p class="muted">'+esc(a.note)+'</p><small>Aktualizacja: '+esc(nbaInjuryStamp(a.updatedAt))+'</small></details>':'')+'</div><b style="white-space:nowrap">'+(Number.isFinite(a.impact)?(a.impact>0?'−':'')+nbaNum(a.impact)+' pkt':'—')+'</b></div>';
+  }
+ }
+ html+='<details><summary>Jak wyliczana jest korekta?</summary><p class="muted">To eksperymentalna korekta przewagi punktowej dla całego meczu, nie sprawdzony historycznie rating. Wpływ roli = 18% średnich punktów + 0,06 × średnie minuty (maks. 8 pkt na zawodnika), pomnożony przez dodatkową oczekiwaną nieobecność względem próbki. Wagi scenariusza: Out 100%, Doubtful 75%, Questionable / Day-To-Day 50%, Probable 25%; to założenia, nie zmierzone prawdopodobieństwa opuszczenia meczu. Nie odejmujemy ponownie absencji już zawartych w historii, nie dopisujemy premii za niepotwierdzony powrót. Limit 15 pkt na drużynę. Brak danych nie jest zerem. Korekta nie obejmuje sum punktów, handicapu ani statystyk okresów. Odśwież analizę przed meczem, ponieważ raport może się zmienić.</p></details></div>';
+ return html;
+}
+function nbaWinChances(m){
+ if(!m)return null;
+ const h=nbaOver(m,.5),a=1-nbaOver(m,-.5),sum=h+a;
+ return Number.isFinite(sum)&&sum>0?{home:h/sum,away:a/sum}:null;
 }
 function nbaPrediction(reset){
  const [h,a]=nbaData.teams,period=$('nbaPeriod').value,p=nbaScope(h.history,a.history,period);
@@ -87,9 +115,20 @@ function nbaPrediction(reset){
  if(p.margin){
   // The continuous model has no ties; for quarters/halves show an approximate 3-way distribution.
   const hWin=nbaOver(p.margin,.5),aWin=1-nbaOver(p.margin,-.5),draw=Math.max(0,1-hWin-aWin);
-  if(period==='FT')html+='<div class="grid">'+metric('Wygrana gospodarzy',fmtp(hWin/(hWin+aWin)))+metric('Wygrana gości',fmtp(aWin/(hWin+aWin)))+'</div>';
-  else html+='<div class="grid">'+metric('Wygrana gospodarzy',fmtp(hWin))+metric('Remis okresu',fmtp(draw))+metric('Wygrana gości',fmtp(aWin))+'</div>';
-  html+=pair('Oczekiwana przewaga gospodarzy',nbaNum(p.margin.mean))+pair('Handicap gospodarzy '+nbaNum(line('nbaSpread')),fmtp(prob(p.margin,'nbaSpread',true)));
+  if(period==='FT'){
+   const baseline=nbaWinChances(p.margin),inj=nbaData.injuryReport;
+   const adjusted=inj?.available&&Number.isFinite(inj.marginDelta)?nbaWinChances({...p.margin,mean:p.margin.mean+inj.marginDelta}):null;
+   if(adjusted&&baseline){
+    html+='<div class="grid">'+metric('Wygrana gospodarzy · po korekcie',fmtp(adjusted.home))+metric('Wygrana gości · po korekcie',fmtp(adjusted.away))+'</div>';
+    html+='<div class="grid">'+metric('Gospodarze · przed korektą',fmtp(baseline.home))+metric('Goście · przed korektą',fmtp(baseline.away))+'</div>';
+    html+=pair('Zmiana szansy gospodarzy',(adjusted.home>=baseline.home?'+':'')+nbaNum((adjusted.home-baseline.home)*100)+' p.p.')+pair('Oczekiwana przewaga po korekcie',nbaNum(p.margin.mean+inj.marginDelta)+' pkt');
+    html+='<p class="muted">Scenariusz na podstawie raportu ESPN'+(inj.partial?' (częściowa korekta)':'')+'. Korekta heurystyczna, bez kalibracji. Szczegóły absencji poniżej.</p>';
+   }else{
+    html+='<div class="grid">'+metric('Wygrana gospodarzy · model bazowy',fmtp(baseline?.home))+metric('Wygrana gości · model bazowy',fmtp(baseline?.away))+'</div>';
+    html+='<p class="muted">Bez korekty o aktualne kontuzje: '+esc(inj?.reason||'brak raportu')+'</p>';
+   }
+  }else html+='<div class="grid">'+metric('Wygrana gospodarzy',fmtp(hWin))+metric('Remis okresu',fmtp(draw))+metric('Wygrana gości',fmtp(aWin))+'</div><p class="muted">Korekta kontuzji dotyczy tylko całego meczu.</p>';
+  html+=pair('Oczekiwana przewaga gospodarzy (model bazowy)',nbaNum(p.margin.mean))+pair('Handicap gospodarzy (bazowy) '+nbaNum(line('nbaSpread')),fmtp(prob(p.margin,'nbaSpread',true)));
  }
  for(const [name,m,id] of [['Suma punktów',p.total,'nbaTotal'],['Punkty gospodarzy',p.home,'nbaHomeLine'],['Punkty gości',p.away,'nbaAwayLine']]){
   if(!m){html+=pair(name,'Za mało danych');continue;}
@@ -180,3 +219,4 @@ $('nbaLoad').onclick=nbaLoad;$('nbaDate').onchange=nbaLoad;$('nbaAnalyze').oncli
 $('nbaFixture').onchange=()=>{++nbaAnalysisSeq;nbaClear();$('nbaAnalyze').disabled=false;};
 $('nbaN').onchange=()=>{++nbaAnalysisSeq;nbaClear();$('nbaAnalyze').disabled=false;};
 document.querySelector('[data-tab="nba"]').addEventListener('click',()=>{if(!nbaLoaded)nbaLoad();});
+
