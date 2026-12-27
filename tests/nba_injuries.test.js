@@ -19,7 +19,8 @@ test('NBA injury correction moves win chance in right direction and shows baseli
  assert(Math.abs(r.corr.home+r.corr.away-1)<1e-10);
  vm.runInContext('nbaPrediction(true)',ctx);
  assert.match(ctx.fields.nbaPrediction.innerHTML,/Wygrana gospodarzy · po korekcie/);
- assert.match(ctx.fields.nbaPrediction.innerHTML,/przed korektą/);
+ assert.doesNotMatch(ctx.fields.nbaPrediction.innerHTML,/przed korektą|Zmiana szansy gospodarzy|Oczekiwana przewaga gospodarzy \(model bazowy\)/);
+ assert.match(ctx.fields.nbaPrediction.innerHTML,/Oczekiwana przewaga po korekcie/);
  assert.match(ctx.fields.nbaPrediction.innerHTML,/częściowa korekta/);
 });
 test('unavailable report leaves base probabilities and period models unchanged',()=>{

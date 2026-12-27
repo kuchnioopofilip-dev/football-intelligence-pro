@@ -120,15 +120,15 @@ function nbaPrediction(reset){
    const adjusted=inj?.available&&Number.isFinite(inj.marginDelta)?nbaWinChances({...p.margin,mean:p.margin.mean+inj.marginDelta}):null;
    if(adjusted&&baseline){
     html+='<div class="grid">'+metric('Wygrana gospodarzy · po korekcie',fmtp(adjusted.home))+metric('Wygrana gości · po korekcie',fmtp(adjusted.away))+'</div>';
-    html+='<div class="grid">'+metric('Gospodarze · przed korektą',fmtp(baseline.home))+metric('Goście · przed korektą',fmtp(baseline.away))+'</div>';
-    html+=pair('Zmiana szansy gospodarzy',(adjusted.home>=baseline.home?'+':'')+nbaNum((adjusted.home-baseline.home)*100)+' p.p.')+pair('Oczekiwana przewaga po korekcie',nbaNum(p.margin.mean+inj.marginDelta)+' pkt');
+    html+=pair('Oczekiwana przewaga po korekcie',nbaNum(p.margin.mean+inj.marginDelta)+' pkt');
     html+='<p class="muted">Scenariusz na podstawie raportu ESPN'+(inj.partial?' (częściowa korekta)':'')+'. Korekta heurystyczna, bez kalibracji. Szczegóły absencji poniżej.</p>';
    }else{
     html+='<div class="grid">'+metric('Wygrana gospodarzy · model bazowy',fmtp(baseline?.home))+metric('Wygrana gości · model bazowy',fmtp(baseline?.away))+'</div>';
     html+='<p class="muted">Bez korekty o aktualne kontuzje: '+esc(inj?.reason||'brak raportu')+'</p>';
    }
   }else html+='<div class="grid">'+metric('Wygrana gospodarzy',fmtp(hWin))+metric('Remis okresu',fmtp(draw))+metric('Wygrana gości',fmtp(aWin))+'</div><p class="muted">Korekta kontuzji dotyczy tylko całego meczu.</p>';
-  html+=pair('Oczekiwana przewaga gospodarzy (model bazowy)',nbaNum(p.margin.mean))+pair('Handicap gospodarzy (bazowy) '+nbaNum(line('nbaSpread')),fmtp(prob(p.margin,'nbaSpread',true)));
+  if(period!=='FT'||!nbaData.injuryReport?.available||!Number.isFinite(nbaData.injuryReport.marginDelta))html+=pair('Oczekiwana przewaga gospodarzy (model bazowy)',nbaNum(p.margin.mean));
+  html+=pair('Handicap gospodarzy (bazowy) '+nbaNum(line('nbaSpread')),fmtp(prob(p.margin,'nbaSpread',true)));
  }
  for(const [name,m,id] of [['Suma punktów',p.total,'nbaTotal'],['Punkty gospodarzy',p.home,'nbaHomeLine'],['Punkty gości',p.away,'nbaAwayLine']]){
   if(!m){html+=pair(name,'Za mało danych');continue;}
