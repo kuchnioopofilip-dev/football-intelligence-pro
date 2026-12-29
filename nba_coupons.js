@@ -1,4 +1,20 @@
-/* Daily NBA player milestones, read-only verified Superbet quotes. */
+/* NBA and European basketball, verified Superbet quotes. */
+const nbcLeagues={nba:'NBA',euroleague:'Euroliga',eurocup:'EuroCup',all:'Wszystkie rozgrywki'};
+function nbcLeague(f){return ['euroleague','eurocup'].includes(f?.leagueId)?f.leagueId:'nba';}
+function nbcEndpoint(league,suffix){return (league==='nba'?'nba/':'eurobasket/')+suffix;}
+function nbcParams(f,extra={}){const league=nbcLeague(f);return {date:f.date,id:f.id,...(league==='nba'?{}:{league}),...extra};}
+function nbcEuroForm(games,get,n,filters){
+ if(!games.length)return '';
+ const avg=(rows,k)=>rows.length?(rows.reduce((v,r)=>v+r[k],0)/rows.length).toFixed(1).replace('.',','):'—';
+ return '<div class="card"><h2>Forma drużyn europejskich</h2><p class="muted">Ostatnie L'+n+' meczów tych samych rozgrywek · oficjalne EuroLeague Basketball. Bez meczów krajowych; brak historii nie oznacza zera.</p>'+games.map(f=>{
+  const item=get(f)||{},history=item.analysis;
+  return '<details class="nbc-match"><summary><span class="nbc-match-title">'+esc(f.home)+' – '+esc(f.away)+'</span><span class="nbc-match-meta">'+esc(nbcLeagues[nbcLeague(f)])+' · '+esc(f.date)+' · '+esc(f.time)+'</span></summary><div class="nbc-match-content">'+(history?history.teams.map(t=>{
+   const rows=ctRows(t.history,n,filters,false,String(t.id)===String(f.homeId)?'home':'away').filter(r=>Number.isFinite(r.pf)&&Number.isFinite(r.pa));
+   return '<div class="nbc-leg"><strong>'+esc(t.name)+'</strong><p>Wygrane: '+rows.filter(r=>r.pf>r.pa).length+'/'+rows.length+' · Śr. pkt: '+avg(rows,'pf')+' · Stracone: '+avg(rows,'pa')+'</p>'+rows.map(r=>'<small>'+esc(r.date)+' · '+esc(r.opponent)+' · '+(r.venue==='H'?'Dom':'Wyjazd')+' · '+r.pf+':'+r.pa+'</small>').join('')+(rows.length<n?'<small>Niepełna próba.</small>':'')+'</div>';
+  }).join('')+(history.warnings||[]).map(w=>'<p class="nbc-notice">'+esc(w)+'</p>').join(''):'<p class="muted">'+esc(item.historyStatus||'Oczekuje na historię.')+'</p>')+'</div></details>';
+ }).join('')+'</div>';
+}
+
 const nbcStats=['PTS','REB','AST','3PTMade','3PTAttempted','FGMade','FGAttempted','FTMade','FTAttempted','2PTMade','2PTAttempted','PF','DD','TD','TO','STL','BLK','PR','PA','RA','PRA'];
 const nbcLabel={PTS:'punktów',REB:'zbiórek',AST:'asyst','3PTMade':'trafionych trójek','3PTAttempted':'prób za trzy',FGMade:'trafień z gry',FGAttempted:'rzutów z gry',FTMade:'trafionych wolnych',FTAttempted:'prób rzutów wolnych','2PTMade':'trafionych rzutów za dwa','2PTAttempted':'prób za dwa',PF:'fauli',DD:'double-double',TD:'triple-double',TO:'strat',STL:'przechwytów',BLK:'bloków',PR:'punktów + zbiórek',PA:'punktów + asyst',RA:'zbiórek + asyst',PRA:'punktów + zbiórek + asyst'};
 const nbcStatName={PTS:'Punkty',REB:'Zbiórki',AST:'Asysty','3PTMade':'Trafione trójki','3PTAttempted':'Rzuty za trzy (próby)',FGMade:'Trafienia z gry',FGAttempted:'Rzuty z gry (próby)',FTMade:'Trafione rzuty wolne',FTAttempted:'Rzuty wolne (próby)','2PTMade':'Trafione rzuty za dwa','2PTAttempted':'Rzuty za dwa (próby)',PF:'Faule',DD:'Double-double',TD:'Triple-double',TO:'Straty',STL:'Przechwyty',BLK:'Bloki',PR:'Punkty + zbiórki',PA:'Punkty + asysty',RA:'Zbiórki + asysty',PRA:'Punkty + zbiórki + asysty'};
@@ -141,7 +157,7 @@ const fiRankQueries={nbc:'',fc:'',hc:''};
 function nbcRankMatches(rows,query){
  const tokens=nbcNorm(query).split(' ').filter(Boolean);
  if(!tokens.length)return rows;
- return rows.filter(c=>{const haystack=nbcNorm([c.label,c.player,c.team,c.market,c.selection,c.stat,nbcLabel[c.stat],nbcStatName[c.stat],c.fixture.home,c.fixture.away,c.label||nbcLegName(c)].join(' '));return tokens.every(t=>haystack.includes(t));});
+ return rows.filter(c=>{const haystack=nbcNorm([c.label,c.player,c.team,c.market,c.selection,c.stat,nbcLabel[c.stat],nbcStatName[c.stat],c.fixture.home,c.fixture.away,c.fixture.league,c.fixture.historyScope,c.label||nbcLegName(c)].join(' '));return tokens.every(t=>haystack.includes(t));});
 }
 function nbcRankFocus(prefix){const active=document.activeElement;return active?.id===prefix+'RankSearch'?{start:active.selectionStart,end:active.selectionEnd}:null;}
 function nbcRankRestoreFocus(prefix,saved){const input=$(prefix+'RankSearch');if(saved&&input){input.focus({preventScroll:true});input.setSelectionRange(saved.start,saved.end);}}
@@ -178,7 +194,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
 }
 (function(){
  const root=$('nbaCoupons');if(!root)return;
- root.innerHTML='<div class="card nbc-head"><h2>Kupony NBA</h2><p class="muted">Wybierz statystykę i minimalny odsetek trafień. Wyłącznie aktualne kursy Superbet na mecze przed rozpoczęciem.</p><div class="grid"><div><label for="nbcDate">Data od (Polska)</label><input id="nbcDate" type="date"></div><div><label for="nbcRange">Zakres meczów</label><select id="nbcRange"><option value="1">Tylko wybrany dzień</option><option value="3">3 dni od daty</option><option value="7">7 dni od daty</option></select></div><div><label>Ostatnie występy</label><select id="nbcN"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option><option value="20">20</option><option value="25">25</option><option value="30">30</option></select></div><div><label>Minimum trafień historycznych (%)</label><select id="nbcMin"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60" selected>60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div>'+ctOddsControl('nbc')+'<div><label for="nbcStat">Rodzaj statystyki zawodnika</label><select id="nbcStat"><option value="all">Wszystkie statystyki</option>'+nbcStats.map(k=>'<option value="'+k+'">'+esc(nbcStatName[k]||nbcLabel[k])+'</option>').join('')+'</select></div></div>'+ctControls('nbc','nba')+'<div class="actions"><button id="nbcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="nbcRefresh" type="button" disabled>Odśwież same kursy</button><button id="nbcStop" type="button" disabled>Przerwij</button></div><progress id="nbcProgress" value="0" max="1"></progress><p id="nbcStatus" class="muted" role="status" aria-live="polite">Wybierz datę i zakres, a następnie uruchom analizę.</p></div>'+ctValueMarkup('nbc','NBA')+'<div id="nbcCards"></div><div id="nbcNavigator" class="card" hidden><h2>Mecze NBA</h2><div class="nbc-segment" role="group" aria-label="Widok kursów"><button data-nbc-mode="filtered" aria-pressed="true" type="button">Spełniające filtr</button><button data-nbc-mode="offer" aria-pressed="false" type="button">Pełna oferta</button><button data-nbc-mode="stats" aria-pressed="false" type="button">Średnie</button></div><div class="grid"><div><label>Mecz</label><select id="nbcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label>Szukaj zawodnika lub rynku</label><input id="nbcSearch" type="search" placeholder="np. Jokić, punkty"></div></div><p id="nbcTotals" class="muted"></p><div id="nbcCandidates"></div></div>';
+ root.innerHTML='<div class="card nbc-head"><h2>Kupony koszykówki</h2><p class="muted">Wybierz statystykę i minimalny odsetek trafień. Wyłącznie aktualne kursy Superbet na mecze przed rozpoczęciem.</p><div class="grid"><div><label for="nbcLeague">Rozgrywki</label><select id="nbcLeague"><option value="nba">NBA</option><option value="euroleague">Euroliga</option><option value="eurocup">EuroCup</option><option value="all">Wszystkie trzy</option></select></div><div><label for="nbcDate">Data od (Polska)</label><input id="nbcDate" type="date"></div><div><label for="nbcRange">Zakres meczów</label><select id="nbcRange"><option value="1">Tylko wybrany dzień</option><option value="3">3 dni od daty</option><option value="7">7 dni od daty</option></select></div><div><label>Ostatnie występy</label><select id="nbcN"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option><option value="20">20</option><option value="25">25</option><option value="30">30</option></select></div><div><label>Minimum trafień historycznych (%)</label><select id="nbcMin"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60" selected>60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div>'+ctOddsControl('nbc')+'<div><label for="nbcStat">Rodzaj statystyki zawodnika</label><select id="nbcStat"><option value="all">Wszystkie statystyki</option>'+nbcStats.map(k=>'<option value="'+k+'">'+esc(nbcStatName[k]||nbcLabel[k])+'</option>').join('')+'</select></div></div>'+ctControls('nbc','nba')+'<div class="actions"><button id="nbcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="nbcRefresh" type="button" disabled>Odśwież same kursy</button><button id="nbcStop" type="button" disabled>Przerwij</button></div><progress id="nbcProgress" value="0" max="1"></progress><p id="nbcStatus" class="muted" role="status" aria-live="polite">Wybierz datę i zakres, a następnie uruchom analizę.</p></div>'+ctValueMarkup('nbc','koszykówki')+'<div id="nbcCards"></div><div id="nbcEuroForm"></div><div id="nbcNavigator" class="card" hidden><h2>Mecze NBA</h2><div class="nbc-segment" role="group" aria-label="Widok kursów"><button data-nbc-mode="filtered" aria-pressed="true" type="button">Spełniające filtr</button><button data-nbc-mode="offer" aria-pressed="false" type="button">Pełna oferta</button><button data-nbc-mode="stats" aria-pressed="false" type="button">Średnie</button></div><div class="grid"><div><label>Mecz</label><select id="nbcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label>Szukaj zawodnika lub rynku</label><input id="nbcSearch" type="search" placeholder="np. Jokić, punkty"></div></div><p id="nbcTotals" class="muted"></p><div id="nbcCandidates"></div></div>';
  const valueView=ctValuePanel('nbc');
  const style=document.createElement('style');style.textContent=`
  :is(#nbaCoupons,#footballCoupons,#hockeyCoupons) .nbc-head{background:linear-gradient(125deg,#282138,#191824);border-color:#4b4066}
@@ -225,7 +241,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  .sv-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  .sv-tabs button{min-height:44px;font-weight:700}
  .sv-panel[hidden]{display:none!important}
- #nbcValuePanel:not([hidden])~#nbcCards,#hcValuePanel:not([hidden])~#hcCards,#hcValuePanel:not([hidden])~#hcNavigator{display:none!important}
+ #nbcValuePanel:not([hidden])~#nbcEuroForm,#nbcValuePanel:not([hidden])~#nbcCards,#hcValuePanel:not([hidden])~#hcCards,#hcValuePanel:not([hidden])~#hcNavigator{display:none!important}
  .sv-controls{margin:12px 0}.sv-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
  .sv-tile{min-width:0;padding:12px 4px!important;display:flex;flex-direction:column;align-items:center;gap:6px;border:1px solid currentColor!important;border-radius:12px;opacity:.72;background:transparent!important;white-space:normal!important}
  .sv-tile[aria-pressed=true]{opacity:1;box-shadow:inset 0 0 0 2px currentColor;background:#292536!important}
@@ -239,7 +255,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  `;document.head.append(style);
  ctRestoreOdds('nbc');
  const today=archiveToday();$('nbcDate').value=today;$('nbcDate').min=today;$('nbcDate').max=archiveDateShift(today,7);
- const nba=$('nba');if(nba){const jump=document.createElement('button');jump.className='primary';jump.type='button';jump.textContent='Kupony NBA · zestawy dnia';jump.dataset.fiGo='nbaCoupons';jump.style.cssText='width:100%;margin-bottom:12px';nba.prepend(jump);}
+ const nba=$('nba');if(nba){const jump=document.createElement('button');jump.className='primary';jump.type='button';jump.textContent='Kupony koszykówki · zestawy dnia';jump.dataset.fiGo='nbaCoupons';jump.style.cssText='width:100%;margin-bottom:12px';nba.prepend(jump);}
  let seq=0,running=false,autoBusy=false,autoRetryAt=0,config=null,games=[],details=new Map(),mode='filtered',rawIndex=new Map(),ticketCache='',lastLegs=[],nextExpiry=Infinity,searchTimer=null,openedMatches=new Set(),openedMarkets=new Set(),allLines=[],allShown=0;
  const lastAttempt=new Map();
  const cacheKey='fi-nba-scan-v1';
@@ -248,7 +264,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  const label=c=>esc(c.player)+' · '+esc(nbcLegName(c));
  const get=f=>details.get(String(f.id));
  function leg(c,isVerified){
-  return '<div class="nbc-leg"><div class="nbc-leg-title"><strong>'+label(c)+'</strong><span class="nbc-price">'+(isVerified?money(c.odds):'brak kursu')+'</span></div><small>'+esc(c.team||'')+' · '+esc(c.fixture.date||'')+' · '+esc(c.fixture.time)+'</small><small>Śr. L5: '+mean(c.l5,c.n5)+' · Śr. L10: '+mean(c.l10,c.n10)+'</small><div class="nbc-hit"><span><i style="width:'+Math.round(c.hits/c.n*100)+'%"></i></span><span>'+c.hits+'/'+c.n+' · '+Math.round(c.hits/c.n*100)+'% trafień</span></div>'+(isVerified?'<small>'+esc(c.market)+' · '+esc(c.selection)+'</small>':'')+ctHistory(c.samples)+'</div>';
+  return '<div class="nbc-leg"><div class="nbc-leg-title"><strong>'+label(c)+'</strong><span class="nbc-price">'+(isVerified?money(c.odds):'brak kursu')+'</span></div><small>'+esc(c.team||'')+' · '+esc(nbcLeagues[nbcLeague(c.fixture)])+' · '+esc(c.fixture.date||'')+' · '+esc(c.fixture.time)+'</small><small>Śr. L5: '+mean(c.l5,c.n5)+' · Śr. L10: '+mean(c.l10,c.n10)+'</small><div class="nbc-hit"><span><i style="width:'+Math.round(c.hits/c.n*100)+'%"></i></span><span>'+c.hits+'/'+c.n+' · '+Math.round(c.hits/c.n*100)+'% trafień</span></div>'+(isVerified?'<small>'+esc(c.market)+' · '+esc(c.selection)+'</small>':'')+ctHistory(c.samples)+'</div>';
  }
  function rawRows(m){return m.odds.map(q=>{
   const d=q.details||{},parts=[];
@@ -275,7 +291,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const pool=upcoming.flatMap(f=>(get(f)?.verified||[]).filter(c=>filter(c)&&nbcKnown(c,now)));
   const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
   valueView.update(fresh,config,running);
-  const fingerprint=JSON.stringify([config.dates,config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
+  const fingerprint=JSON.stringify([config.league,config.dates,config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[f.id,get(f)?.offer?.matched,get(f)?.offerStatus,get(f)?.historyStatus]),pool.map(c=>[c.fixture.id,c.playerId,c.stat,c.direction,c.threshold,c.odds,c.marketId,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(fingerprint!==ticketCache){
    // Preserve pagination and the visible row across expiration/refresh.
    const oldRows=[...$('nbcCards').querySelectorAll('[data-rank-key]')],anchor=oldRows.find(el=>el.getBoundingClientRect().bottom>80&&el.getBoundingClientRect().top<innerHeight),anchorKey=anchor?.dataset.rankKey,anchorTop=anchor?.getBoundingClientRect().top;
@@ -285,7 +301,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'}];
    const matches=new Set(fresh.map(c=>String(c.fixture.id))).size,rangeLabel=config.dates.length>1?config.dates[0]+' – '+config.dates.at(-1):config.date;
    const coverage='<p class="muted">'+matches+' z '+upcoming.length+' nadchodzących meczów ma aktualne linie zgodne z filtrem. '+fresh.length+' aktualnych · '+(saved.length-fresh.length)+' ostatnich odczytów.</p>';
-   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+coverage+nbcAllLinesJump(saved)+'<h2 id="nbcSets">Zestawy z wybranego okresu</h2><p class="muted">Data '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · kurs od '+ctOddsLabel(config.minOdds)+' · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('nbcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+coverage+nbcAllLinesJump(saved)+'<h2 id="nbcSets">Zestawy z wybranego okresu</h2><p class="muted">'+esc(nbcLeagues[config.league]||'NBA')+' · '+esc(rangeLabel)+' · L'+config.n+' · min. '+Math.round(config.hit*100)+ '% trafień · kurs od '+ctOddsLabel(config.minOdds)+' · '+esc(stat==='all'?'Wszystkie statystyki':nbcStatName[stat]) +'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+t.title+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+(b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs przy aktualnych filtrach, poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+' · kursy publiczne (zmienne)</p>'+b.legs.map(c=>'<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+'</small>'+leg(c,true)).join(''):'<p class="muted">Brak aktualnych potwierdzonych typów spełniających wybrane filtry.</p>')+'</div>';
    }).join('')+'</div>'+nbcAllLinesSummary(saved,config.hit,'nbc',true,config.minOdds)+'<p class="muted">Trafienia historyczne nie są gwarancją wyniku. Kursy wymagają ponownego potwierdzenia po 3 minutach. Statystyki pozostają widoczne; tylko aktualne kursy trafiają do zestawów. Oferta odświeża się podczas przeglądania.</p></div>';
@@ -294,6 +310,9 @@ function nbcGroupOffer(offer,stat='all',search=''){
    nbcRankRestoreFocus('nbc',focus);
    if(anchorKey){const replacement=[...$('nbcCards').querySelectorAll('[data-rank-key]')].find(el=>el.dataset.rankKey===anchorKey);if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-anchorTop);}
   }
+  const euroGames=upcoming.filter(f=>nbcLeague(f)!=='nba'),form=$('nbcEuroForm');
+  const formKey=JSON.stringify([config.n,config.filters,euroGames.map(f=>[f.id,get(f)?.historyStatus,!!get(f)?.analysis])]);
+  if(form.dataset.formKey!==formKey){form.dataset.formKey=formKey;form.innerHTML=nbcEuroForm(euroGames,get,config.n,config.filters);}
   if(!running)ctRecord('nba',lastLegs,config);
   // User-facing NBA view contains the coupon cards only. Keep the candidate
   // data and controls available internally, but never render the hidden list.
@@ -328,7 +347,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
   if(nbcOfferFresh(offer,f,asOf)&&offer.quotes?.length)item.verified=c.verified;
   else item.verified=(item.verified||[]).map(r=>({...r,unconfirmed:true}));
  }
- function setBusy(b){running=b;$('nbcStart').disabled=b;$('nbcStop').disabled=!b;$('nbcRefresh').disabled=b||!games.length;for(const id of ['nbcDate','nbcRange','nbcN','nbcMin','nbcMinOdds','nbcVenue','nbcMinutes','nbcCoverage'])$(id).disabled=b;}
+ function setBusy(b){running=b;$('nbcStart').disabled=b;$('nbcStop').disabled=!b;$('nbcRefresh').disabled=b||!games.length;for(const id of ['nbcLeague','nbcDate','nbcRange','nbcN','nbcMin','nbcMinOdds','nbcVenue','nbcMinutes','nbcCoverage'])$(id).disabled=b;}
  function clearScanCache(){try{sessionStorage.removeItem(cacheKey);}catch{}}
  function saveScan(){
   if(!config||!games.length)return;
@@ -342,14 +361,14 @@ function nbcGroupOffer(offer,stat='all',search=''){
    const snapshot=JSON.parse(sessionStorage.getItem(cacheKey)||'null'),c=snapshot?.config;
    if(!c||!Array.isArray(c.dates)||!c.dates.some(d=>d>=archiveToday())||![1,3,7].includes(Number(snapshot.range))||!Array.isArray(snapshot.entries))return;
    const entries=snapshot.entries.filter(([f])=>nbcUpcoming(f)&&c.dates.includes(f.date));if(!entries.length)return;
-   config=c;config.minOdds=ctRestoreOdds('nbc',c.minOdds);games=entries.map(([f])=>f);details=new Map(entries.map(([f,it])=>[String(f.id),it]));
+   config=c;config.league=Object.hasOwn(nbcLeagues,c.league)?c.league:'nba';$('nbcLeague').value=config.league;config.minOdds=ctRestoreOdds('nbc',c.minOdds);games=entries.map(([f])=>f);details=new Map(entries.map(([f,it])=>[String(f.id),it]));
    $('nbcDate').value=c.date;$('nbcRange').value=snapshot.range;$('nbcN').value=String(c.n);$('nbcMin').value=String(Math.round(c.hit*100));$('nbcStat').value=snapshot.stat||'all';$('nbcVenue').value=c.filters.venue;$('nbcMinutes').value=String(c.filters.minutes);$('nbcCoverage').value=String(c.filters.coverage);
    for(const f of games){$('nbcMatch').add(new Option(f.date+' · '+f.time+' · '+f.home+' – '+f.away,String(f.id)));updateItem(f);}
    allShown=Math.min(1000,Math.max(0,Number(snapshot.shown)||0));setBusy(false);finishStatus();render();
   }catch{config=null;games=[];details.clear();clearScanCache();}
  }
- function invalidate(){if(!running){valueView.clear();fiRankQueries.nbc='';seq++;config=null;games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
- for(const id of ['nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
+ function invalidate(){if(!running){valueView.clear();fiRankQueries.nbc='';seq++;config=null;games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();rawIndex.clear();ticketCache='';$('nbcCards').innerHTML='';$('nbcEuroForm').innerHTML='';$('nbcEuroForm').dataset.formKey='';$('nbcCandidates').innerHTML='';$('nbcNavigator').hidden=true;$('nbcRefresh').disabled=true;$('nbcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';}}
+ for(const id of ['nbcLeague','nbcDate','nbcRange','nbcN','nbcVenue','nbcMinutes','nbcCoverage'])$(id).onchange=invalidate;
  for(const id of ['nbcMin'])$(id).onchange=()=>{if(!config||running)return;config.n=Number($('nbcN').value);config.hit=Number($('nbcMin').value)/100;render();saveScan();};
  function oddsChanged(save=false){
   if(running)return;
@@ -372,19 +391,19 @@ function nbcGroupOffer(offer,stat='all',search=''){
    if(!quiet)$('nbcStatus').textContent='Superbet '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;
    if(!nbcUpcoming(f)){item.verified=[];item.offerStatus='Mecz rozpoczęty lub niedostępny.';if(!quiet){$('nbcProgress').value=i+1;render();}continue;}
    lastAttempt.set(String(f.id),Date.now());
-   try{const offer=await callApi('nba/coupon-quotes',{date:f.date,id:f.id});if(my!==seq)return;item.offer=offer;item.offerStatus=offer.matched?(offer.offerCount||0)+' aktywnych kursów w chwili pobrania · '+(offer.fetchedAt?new Date(offer.fetchedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}):'')+(offer.reason?' · '+offer.reason:''):(offer.reason||'Brak oferty.');updateItem(f);}
+   try{const offer=await callApi(nbcEndpoint(nbcLeague(f),'coupon-quotes'),nbcParams(f));if(my!==seq)return;item.offer=offer;item.offerStatus=offer.matched?(offer.offerCount||0)+' aktywnych kursów w chwili pobrania · '+(offer.fetchedAt?new Date(offer.fetchedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}):'')+(offer.reason?' · '+offer.reason:''):(offer.reason||'Brak oferty.');updateItem(f);}
    catch(e){if(my!==seq)return;item.offer=null;item.verified=(item.verified||[]).map(r=>({...r,unconfirmed:true}));item.offerStatus='Nie udało się odświeżyć: '+e.message;if(quiet){autoRetryAt=Date.now()+180000;return;}}
    if(!quiet){$('nbcProgress').value=i+1;render();}
   }
  }
  async function fetchHistory(my,fs){
-  const pending=fs.filter(f=>nbcUpcoming(f)&&get(f)?.offer?.matched&&get(f).offer.quotes?.length&&!get(f).analysis);
+  const pending=fs.filter(f=>nbcUpcoming(f)&&(nbcLeague(f)!=='nba'||get(f)?.offer?.matched&&get(f).offer.quotes?.length)&&!get(f).analysis);
   $('nbcProgress').max=Math.max(1,pending.length);$('nbcProgress').value=0;
   for(let i=0;i<pending.length;i++){
    if(my!==seq)return;
    const f=pending[i],item=get(f);if(!nbcUpcoming(f))continue;
-   $('nbcStatus').textContent='Historia ESPN '+(i+1)+'/'+pending.length+' · '+f.home;
-   try{const d=await callApi('nba/coupon-history',{date:f.date,id:f.id,n:ctDepth(config.n,config.filters)});if(my!==seq)return;if(String(d.fixture?.id)!==String(f.id)||d.fixture?.date!==f.date)throw Error('Niespójny mecz.');item.analysis=d;item.historyStatus='Historia gotowa.';updateItem(f);}
+   $('nbcStatus').textContent='Historia '+(nbcLeague(f)==='nba'?'ESPN':'EuroLeague Basketball')+' '+(i+1)+'/'+pending.length+' · '+f.home;
+   try{const d=await callApi(nbcEndpoint(nbcLeague(f),'coupon-history'),nbcParams(f,{n:ctDepth(config.n,config.filters)}));if(my!==seq)return;if(String(d.fixture?.id)!==String(f.id)||d.fixture?.date!==f.date)throw Error('Niespójny mecz.');item.analysis=d;item.historyStatus='Historia gotowa.';updateItem(f);}
    catch(e){if(my!==seq)return;item.historyStatus='Historia niedostępna: '+e.message;}
    $('nbcProgress').value=i+1;render();
   }
@@ -406,18 +425,20 @@ function nbcGroupOffer(offer,stat='all',search=''){
   const dates=nbcDateRange($('nbcDate').value,Number($('nbcRange').value),archiveToday());
   if(!dates.length){$('nbcStatus').textContent='Wybierz datę od dziś do 7 dni naprzód.';return;}
   const my=++seq;
-  config={date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,minOdds,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
-  $('nbcProgress').max=dates.length;$('nbcProgress').value=0;
+  config={league:Object.hasOwn(nbcLeagues,$('nbcLeague').value)?$('nbcLeague').value:'nba',date:dates[0],dates,n:Number($('nbcN').value),hit:Number($('nbcMin').value)/100,minOdds,filters:ctRead('nbc'),scheduleErrors:[]};games=[];details.clear();lastAttempt.clear();clearScanCache();allShown=0;openedMatches.clear();openedMarkets.clear();ticketCache='';$('nbcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('nbcSearch').value='';setBusy(true);render();
+  const leagues=config.league==='all'?['nba','euroleague','eurocup']:[config.league];$('nbcProgress').max=dates.length*leagues.length;$('nbcProgress').value=0;
   try{
    const schedules=[];
-   for(let i=0;i<dates.length;i++){
-    const date=dates[i];$('nbcStatus').textContent='Terminarz NBA '+(i+1)+'/'+dates.length+' · '+date;
-    try{const schedule=await callApi('nba/fixtures',{date});if(my!==seq)return;if(!Array.isArray(schedule.matches))throw Error('Niekompletny terminarz.');schedules.push({date,matches:schedule.matches});}
-    catch(e){if(my!==seq)return;config.scheduleErrors.push(date);}
-    $('nbcProgress').value=i+1;
+   let fetched=0;
+   for(const date of dates)for(const league of leagues){
+    if(my!==seq)return;
+    $('nbcStatus').textContent='Terminarz '+nbcLeagues[league]+' '+(fetched+1)+'/'+(dates.length*leagues.length)+' · '+date;
+    try{const schedule=await callApi(nbcEndpoint(league,'fixtures'),{date,...(league==='nba'?{}:{league})});if(my!==seq)return;if(!Array.isArray(schedule.matches))throw Error('Niekompletny terminarz.');schedules.push({date,matches:schedule.matches.filter(f=>nbcLeague(f)===league)});}
+    catch(e){if(my!==seq)return;config.scheduleErrors.push(date+' · '+nbcLeagues[league]);}
+    $('nbcProgress').value=++fetched;
    }
    games=nbcUniqueFixtures(schedules);
-   for(const f of games){details.set(String(f.id),{offerStatus:'Oczekuje na ofertę Superbet…',historyStatus:'Oczekuje na historię ESPN…',verified:[],stats:[]});$('nbcMatch').add(new Option(f.date+' · '+f.time+' · '+f.home+' – '+f.away,String(f.id)));}
+   for(const f of games){details.set(String(f.id),{offerStatus:'Oczekuje na ofertę Superbet…',historyStatus:'Oczekuje na historię '+(nbcLeague(f)==='nba'?'ESPN':'EuroLeague Basketball')+'…',verified:[],stats:[]});$('nbcMatch').add(new Option(f.date+' · '+f.time+' · '+f.home+' – '+f.away,String(f.id)));}
    render();if(!games.length){$('nbcStatus').textContent='Brak potwierdzonych meczów przed rozpoczęciem w wybranym okresie.'+(config.scheduleErrors.length?' Błąd terminarza: '+config.scheduleErrors.join(', ')+'.':'');return;}
    await fetchOffers(my,games);if(my!==seq)return;
    await fetchHistory(my,games);if(my!==seq)return;
@@ -429,7 +450,7 @@ function nbcGroupOffer(offer,stat='all',search=''){
  async function autoRefresh(){
   if(!config||running||autoBusy||document.hidden||document.body.dataset.view!=='nbaCoupons')return;
   const now=Date.now();if(now<autoRetryAt)return;
-  const due=games.filter(f=>nbcUpcoming(f,now)&&get(f)?.analysis&&(get(f).offer?.matched||get(f).verified?.length)&&now-(lastAttempt.get(String(f.id))||0)>=90000&&(!nbcOfferFresh(get(f).offer,f,now)||now-Date.parse(get(f).offer.fetchedAt)>=120000));
+  const due=games.filter(f=>nbcUpcoming(f,now)&&get(f)?.analysis&&(nbcLeague(f)!=='nba'||get(f).offer?.matched||get(f).verified?.length)&&now-(lastAttempt.get(String(f.id))||0)>=90000&&(!nbcOfferFresh(get(f).offer,f,now)||now-Date.parse(get(f).offer.fetchedAt)>=120000));
   if(!due.length)return;
   const my=seq;autoBusy=true;
   try{await fetchOffers(my,due,true);if(my===seq){finishStatus();render();saveScan();}}finally{autoBusy=false;}

@@ -14,6 +14,7 @@ import nba
 import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
+import eurobasket
 import hockey_data
 import hockey_coupons
 import tennis
@@ -1192,11 +1193,11 @@ def html():
     s=s.replace('<section id="halves">','<section id="archive">'+ARCHIVE_UI+'</section><section id="halves">',1)
     s=s.replace('<section id="archive">','<section id="players">'+PLAYER_UI+'</section><section id="scanner"></section><section id="archive">',1)
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="hockeyCoupons"></section><section id="tennisCoupons"></section><section id="couponTracker"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
-    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony NBA</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="hockeyCoupons">Kupony hokejowe</button><button data-tab="tennisCoupons">Tenis ATP / WTA</button><button data-tab="couponTracker">Skuteczność typów</button>',1)
+    s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony koszykówki</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="hockeyCoupons">Kupony hokejowe</button><button data-tab="tennisCoupons">Tenis ATP / WTA</button><button data-tab="couponTracker">Skuteczność typów</button>',1)
     s=s.replace("['Koszykówka',[['nba','◌']]]","['Koszykówka',[['nba','◌'],['nbaCoupons','▧']]],['Hokej',[['hockeyCoupons','▧']]],['Tenis',[['tennisCoupons','◉']]]",1)
     s=s.replace("['Piłka nożna',[['analysis','◉']", "['Piłka nożna',[['footballCoupons','▧'],['analysis','◉']",1)
     s=s.replace("['Modele i weryfikacja',[['models','▥']", "['Modele i weryfikacja',[['couponTracker','✓'],['models','▥']",1)
-    s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>NBA</span><strong>Kupony NBA</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="hockeyCoupons"><span>HOKEJ</span><strong>Kupony hokejowe</strong></button><button type="button" data-fi-go="tennisCoupons"><span>TENIS</span><strong>ATP / WTA</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
+    s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>KOSZYKÓWKA</span><strong>Kupony koszykówki</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="hockeyCoupons"><span>HOKEJ</span><strong>Kupony hokejowe</strong></button><button type="button" data-fi-go="tennisCoupons"><span>TENIS</span><strong>ATP / WTA</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
     return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8').replace('__FOOTBALL_BACKUP_JSON__',json.dumps({k:v[1]+' ('+v[0]+')' for k,v in superbet_odds.SCHEDULE_ONLY.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('hockey_coupons.js').read_text(encoding='utf-8').replace('__HOCKEY_LEAGUES_JSON__',json.dumps({k:v[0] for k,v in hockey_data.LEAGUES.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('tennis_coupons.js').read_text(encoding='utf-8').replace('__TENNIS_LEAGUES_JSON__',json.dumps(tennis.LEAGUES,ensure_ascii=False))+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n</script>',1)
 class Handler(BaseHTTPRequestHandler):
 
@@ -1494,6 +1495,22 @@ class Handler(BaseHTTPRequestHandler):
                             n=int(val('n','10'))
                             if not 5<=n<=30:raise ValueError()
                             data=tennis.history(d,league,fid,n)
+            elif p.path in ('/api/eurobasket/fixtures','/api/eurobasket/coupon-quotes','/api/eurobasket/coupon-history','/api/eurobasket/coupon-result'):
+                d=date.fromisoformat(val('date')); league=val('league'); today=datetime.now(WARSAW).date()
+                if league not in eurobasket.LEAGUES:raise ValueError()
+                if p.path=='/api/eurobasket/coupon-result':
+                    if not today-timedelta(days=365)<=d<=today:raise ValueError()
+                elif not today<=d<=today+timedelta(days=7):raise ValueError()
+                if p.path=='/api/eurobasket/fixtures':data=eurobasket.fixtures(d,league)
+                else:
+                    mid=val('id')
+                    if not re.fullmatch(r'eb-[EU]\d{4}-[1-9]\d{0,3}',mid):raise ValueError()
+                    if p.path=='/api/eurobasket/coupon-quotes':data=eurobasket.quotes(d,league,mid)
+                    elif p.path=='/api/eurobasket/coupon-result':data=eurobasket.result(d,league,mid)
+                    else:
+                        n=int(val('n','10'))
+                        if not 5<=n<=60:raise ValueError()
+                        data=eurobasket.analyze(d,league,mid,n)
             elif p.path=='/api/nba/fixtures':
                 data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
             elif p.path=='/api/nba/coupon-quotes':
@@ -1543,7 +1560,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
 
-        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError,hockey_data.HockeyError,tennis.TennisError) as e:
+        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError,hockey_data.HockeyError,tennis.TennisError,eurobasket.EuroBasketError) as e:
 
             self.send(
                 400,

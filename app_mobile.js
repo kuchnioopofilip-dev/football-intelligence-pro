@@ -19,7 +19,7 @@
   document.body.classList.add('fi-polished');
   const dock=$('fiMobileDock'),nav=$('nav'),home=$('dashboard');
   // Daily sports are one tap away; Scanner and Analysis stay in the dashboard and menu.
-  const shortcuts=[['scanner','nbaCoupons','◉','NBA'],['analysis','footballCoupons','⚽','Piłka']];
+  const shortcuts=[['scanner','nbaCoupons','◉','Kosz'],['analysis','footballCoupons','⚽','Piłka']];
   for(const [old,key,icon,label] of shortcuts){
    const b=dock?.querySelector('[data-fi-go="'+old+'"]');if(!b)continue;
    b.dataset.fiGo=key;b.replaceChildren();const glyph=document.createElement('span');glyph.className='dock-icon';glyph.setAttribute('aria-hidden','true');glyph.textContent=icon;b.append(glyph,label);
@@ -31,8 +31,8 @@
   const quick=$('ctHomeQuick'),hero=home?.querySelector('.dash-hero-grid'),ledger=hero?.querySelector('.dash-ledger');
   if(quick&&hero&&ledger){
    const icons={'nbaCoupons':'◉','footballCoupons':'⚽','hockeyCoupons':'🏒','tennisCoupons':'🎾','couponTracker':'▥','scanner':'⌕'};
-   const labels={'nbaCoupons':'Statystyki NBA','footballCoupons':'Statystyki piłkarskie','hockeyCoupons':'Tenis ATP / WTA','couponTracker':'Moja skuteczność','scanner':'Skaner meczów'};
-   const sub={'nbaCoupons':'Kupony i lista typów','footballCoupons':'Kupony i lista typów','hockeyCoupons':'Ligi światowe · lista typów','tennisCoupons':'Turnieje · historia i Value','couponTracker':'Historia analiz','scanner':'Analiza wielu spotkań'};
+   const labels={'nbaCoupons':'Koszykówka','footballCoupons':'Statystyki piłkarskie','hockeyCoupons':'Statystyki hokejowe','tennisCoupons':'Tenis ATP / WTA','couponTracker':'Moja skuteczność','scanner':'Skaner meczów'};
+   const sub={'nbaCoupons':'NBA · Euroliga · EuroCup','footballCoupons':'Kupony i lista typów','hockeyCoupons':'Ligi światowe · lista typów','tennisCoupons':'Turnieje · historia i Value','couponTracker':'Historia analiz','scanner':'Analiza wielu spotkań'};
    const scan=document.createElement('button');scan.type='button';scan.dataset.fiGo='scanner';quick.insertBefore(scan,quick.children[2]||null);
    for(const b of quick.querySelectorAll('button[data-fi-go]')){const key=b.dataset.fiGo;if(!labels[key])continue;b.replaceChildren();const i=document.createElement('span');i.className='fi-quick-icon';i.setAttribute('aria-hidden','true');i.textContent=icons[key];const copy=document.createElement('div');const title=document.createElement('strong');title.textContent=labels[key];const desc=document.createElement('small');desc.textContent=sub[key];copy.append(title,desc);b.append(i,copy);}
    const area=document.createElement('div');area.className='fi-home-quick-area';const heading=document.createElement('h2');heading.textContent='Szybki dostęp';area.append(heading,quick);hero.insertBefore(area,ledger);
