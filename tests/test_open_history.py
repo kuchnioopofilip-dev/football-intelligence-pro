@@ -30,6 +30,19 @@ class OpenHistory(unittest.TestCase):
         self.assertEqual(result['fixture']['id'],'sb-1')
         self.assertFalse(result['fixture']['auditAvailable'])
         self.assertEqual(result['players'],{'teams':[]})
+    def test_exact_current_club_aliases_restore_history(self):
+        for offered, upstream in (
+            ('CR Temouchent','Temouchent'), ('CS Constantine','Constantine'),
+            ('JS Saoura','Saoura'), ('Dubai United FC','United FC'),
+            ('Al Hussein Irbid','Al Hussein'), ('Pamba Jiji Mwanza','Pamba'),
+            ('Alfreton Town','Alfreton'), ('Leek Town','Leek'),
+        ):
+            with self.subTest(club=offered):
+                rows=[row(DAY-timedelta(days=i+1),upstream,'Opponent') for i in range(10)]
+                actual=m.history_for(offered,{'league':rows},DAY,10)
+                self.assertEqual(len(actual),10)
+                self.assertEqual(actual[0]['own']['Goals'],2)
+                self.assertFalse(m.history_for(offered+' B',{'league':rows},DAY,10))
     def test_ambiguous_stale_or_missing_history_rejected(self):
         rows=[row(DAY-timedelta(days=i+1),'Al Ahli','Al Nassr') for i in range(6)]
         self.assertFalse(m.history_for('Al Ahli',{'a':rows,'b':rows},DAY,10))

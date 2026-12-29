@@ -67,6 +67,10 @@ ALIASES.update({team(k):team(v) for k,v in {
  'difaa hassani jadidi':'difaa el jadidi','ittihad riadi tanger':'ir tanger','mat tetouan':'moghreb tetouan','maghreb de fes':'maghreb fez','rs berkane':'berkane','us amal tiznit':'amal tiznit','widad sportive tamara':'widad temara','wydad casablanca':'wydad ac',
  'al jolan':'al golan','al garaf':'al gharraf','gas alshimal':'ghaz al shamal','karbalaa':'karbala',
  'corum fk':'corum',
+ # Verified current Superbet / open-matchday spelling pairs, Dec 2026.
+ 'CR Temouchent':'Temouchent','CS Constantine':'Constantine','JS Saoura':'Saoura',
+ 'Dubai United FC':'United FC','Al Hussein Irbid':'Al Hussein','Pamba Jiji Mwanza':'Pamba',
+ 'Alfreton Town':'Alfreton','Leek Town':'Leek',
 }.items()})
 _LOCK = threading.RLock()
 _CACHE = {}
