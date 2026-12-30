@@ -4,9 +4,25 @@ function ctRows(rows,n,filter=ctDefault,player=false,side='home'){
  const venue=filter.venue==='same'?(side==='home'?'H':'A'):filter.venue;
  return (Array.isArray(rows)?rows:[]).filter(r=>(venue==='all'||r.venue===venue)&&(!player||!filter.minutes||Number.isFinite(r.stats?.MIN??r.stats?.minutes)&&(r.stats.MIN??r.stats.minutes)>=filter.minutes)).slice(0,n);
 }
+// A history response must still describe the exact scheduled fixture.
+function ctFixtureSame(a,b){
+ return !!a&&!!b&&a.id!=null&&b.id!=null&&String(a.id)===String(b.id)&&a.date===b.date&&String(a.leagueId||'')===String(b.leagueId||'')&&a.homeId!=null&&a.awayId!=null&&String(a.homeId)===String(b.homeId)&&String(a.awayId)===String(b.awayId)&&Number.isFinite(a.kickoff)&&a.kickoff===b.kickoff;
+}
+// When a recent boxscore is absent, do not jump over the unknown potential
+// appearance to claim a complete sample of the player's last N appearances.
+function ctSafePlayerHistory(history,teamHistory,filter=ctDefault,side='home'){
+ const rows=Array.isArray(history)?history:[];
+ if(!Array.isArray(teamHistory)||!teamHistory.length)return rows;
+ const venue=filter.venue==='same'?(side==='home'?'H':'A'):filter.venue;
+ const known=new Set(rows.filter(r=>r.id!=null).map(r=>String(r.id)));
+ const gap=teamHistory.findIndex(r=>r.playerBoxComplete===false&&(venue==='all'||r.venue===venue)&&!known.has(String(r.id)));
+ if(gap<0)return rows;
+ const newer=new Set(teamHistory.slice(0,gap).filter(r=>r.id!=null).map(r=>String(r.id)));
+ return rows.filter(r=>newer.has(String(r.id)));
+}
 function ctSample(rows,n,evaluate,filter=ctDefault,player=false,side='home'){
  const chosen=ctRows(rows,n,filter,player,side);
- const observations=chosen.map(r=>{const e=evaluate(r)||{};return {date:r.date,opponent:r.opponent,venue:r.venue,minutes:r.stats?.MIN??r.stats?.minutes,value:e.value??null,hit:typeof e.hit==='boolean'?e.hit:null};});
+ const observations=chosen.map(r=>{const e=evaluate(r)||{};return {date:r.date,opponent:r.opponent,competition:r.competition||r.tournament||r.source,venue:r.venue,minutes:r.stats?.MIN??r.stats?.minutes,value:e.value??null,hit:typeof e.hit==='boolean'?e.hit:null};});
  const valid=observations.filter(r=>r.hit!==null);
  if(valid.length<Math.max(Math.min(n,5),Math.ceil(n*filter.coverage/100)))return null;
  return {n:valid.length,requested:n,hits:valid.filter(r=>r.hit).length,observations};
@@ -73,7 +89,7 @@ function ctHistoryContent(samples){
  const nums=s.observations.filter(r=>typeof r.value==='number').map(r=>r.value);
  const avg=nums.length?nums.reduce((a,b)=>a+b,0)/nums.length:null;
  return '<p><strong>'+esc(s.label||'Historia')+'</strong> · '+s.hits+'/'+s.n+' trafień'+(avg!==null?' · śr. '+avg.toFixed(2).replace('.',','):'')+(s.n!==s.requested?' · próba niepełna ('+s.requested+' oczekiwanych)':'')+'</p>'+
- '<div class="ct-history-list">'+s.observations.map(r=>'<div class="ct-history-row"><div><strong>'+esc(r.opponent||'Mecz')+'</strong><small>'+esc(r.date||'')+' · '+(r.venue==='H'?'Dom':r.venue==='A'?'Wyjazd':'—')+(Number.isFinite(r.minutes)?' · '+Number(r.minutes.toFixed(1))+' min':'')+'</small></div><b>'+esc(r.value??'—')+'</b><span class="'+(r.hit===true?'ct-good':r.hit===false?'ct-bad':'ct-muted')+'">'+(r.hit===true?'✓':r.hit===false?'✕':'—')+'</span></div>').join('')+'</div>';
+ '<div class="ct-history-list">'+s.observations.map(r=>'<div class="ct-history-row"><div><strong>'+esc(r.opponent||'Mecz')+'</strong><small>'+esc(r.date||'')+(r.competition?' · '+esc(r.competition):'')+' · '+(r.venue==='H'?'Dom':r.venue==='A'?'Wyjazd':'—')+(Number.isFinite(r.minutes)?' · '+Number(r.minutes.toFixed(1))+' min':'')+'</small></div><b>'+esc(r.value??'—')+'</b><span class="'+(r.hit===true?'ct-good':r.hit===false?'ct-bad':'ct-muted')+'">'+(r.hit===true?'✓':r.hit===false?'✕':'—')+'</span></div>').join('')+'</div>';
  }).join('');
 }
 const ctStorage='fi-coupon-audit-v1';

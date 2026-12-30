@@ -95,7 +95,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
     name&&fcPlayerName(p.name)===name&&(t.matchRosterAvailable?p.matchRoster:t.rosterAvailable&&p.inSquad)).map(p=>({p,t})));
    if(matches.length!==1)continue;
    const {p,t}=matches[0];
-   const k=q.market.slice(7),sample=fcSample(p.history,n,r=>({value:r.stats?.[k],hit:fcLineHit(r.stats?.[k],q)}),filters,true,String(t.id)===String(f.homeId)?'home':'away');
+   const side=String(t.id)===String(f.homeId)?'home':'away',history=ctSafePlayerHistory(p.history,side==='home'?d.historyH:d.historyA,filters,side),k=q.market.slice(7),sample=fcSample(history,n,r=>({value:r.stats?.[k],hit:fcLineHit(r.stats?.[k],q)}),filters,true,String(t.id)===String(f.homeId)?'home':'away');
    if(!sample)continue;
    samples=[{...sample,label:p.name}];player=p;team=t.name;teamId=String(t.id);
   }else{
@@ -321,7 +321,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   try{
    const d=await callApi('football/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
    if(my!==seq)return;
-   if(fcKey(d.fixture||{})!==fcKey(f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
+   if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
    it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa '+f.historySource+': '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia ESPN')+': '+e.message;}
  }

@@ -385,7 +385,7 @@ def nhl_roster(tid):
             for x in v:walk(x)
     walk(data.get('athletes'));return found
 def team_row(r,tid,stats=None):
-    i=r['teamids'].index(tid);return {'date':datetime.fromtimestamp(r['kickoff'],sb.WARSAW).date().isoformat(),'opponent':r['names'][1-i],'venue':'H' if i==0 else 'A','own':r['stats'][i],'opp':r['stats'][1-i],**({'stats':stats} if stats is not None else {})}
+    i=r['teamids'].index(tid);return {'id':r['id'],'kickoff':r['kickoff'],'date':datetime.fromtimestamp(r['kickoff'],sb.WARSAW).date().isoformat(),'opponent':r['names'][1-i],'venue':'H' if i==0 else 'A','own':r['stats'][i],'opp':r['stats'][1-i],**({'stats':stats} if stats is not None else {})}
 def history(f,n,need_players=False):
     cutoff=min(f['kickoff'],time.time());players=[]
     if f['leagueId']=='hockey.nhl':
@@ -407,7 +407,7 @@ def history(f,n,need_players=False):
             enriched=list(pool.map(one,chosen.values()))
         boxes={}
         for r,p in enriched:
-            if r and r['id'] in chosen and r['teamids']==chosen[r['id']]['teamids']:
+            if r and r['id'] in chosen and r['teamids']==chosen[r['id']]['teamids'] and [x.get('full') for x in r['stats']]==[x.get('full') for x in chosen[r['id']]['stats']]:
                 chosen[r['id']]=r;boxes[r['id']]=p
         rows=[chosen.get(r['id'],r) for r in rows]
         if need_players:
@@ -423,7 +423,7 @@ def history(f,n,need_players=False):
     else:
         rows=load_league(f,n);rows=list({r['id']:r for r in rows if r['kickoff']<cutoff}.values());ids=source_ids(f,rows)
     rows.sort(key=lambda r:r['kickoff'],reverse=True)
-    hh,aa=[[team_row(r,tid) for r in rows if tid in r['teamids']][:n] for tid in ids]
+    hh,aa=[[{**team_row(r,tid),**({'playerBoxComplete':bool(boxes.get(r['id'],{}).get(tid))} if f['leagueId']=='hockey.nhl' else {})} for r in rows if tid in r['teamids']][:n] for tid in ids]
     return {'fixture':f,'historyH':hh,'historyA':aa,'players':{'teams':players},'provider':f['historySource']}
 def result(f):
     if f['leagueId']=='hockey.nhl':

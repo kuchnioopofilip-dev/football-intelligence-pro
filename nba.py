@@ -203,6 +203,20 @@ def roster(team):
     visit(d.get('athletes') or [])
     return out
 
+def summary_matches(data, match):
+    """Reject a wrong or contradictory completed NBA boxscore."""
+    try:
+        cs=data['header']['competitions']
+        if not isinstance(cs,list) or len(cs)!=1 or not match['finished']: return False
+        c=cs[0]
+        if str(c['id'])!=str(match['id']): return False
+        status=c['status']['type']
+        if status.get('completed') is not True or status.get('name')!='STATUS_FINAL': return False
+        sides={t['homeAway']:t for t in c['competitors']}
+        if len(c['competitors'])!=2 or set(sides)!= {'home','away'}: return False
+        return all(str(sides[k]['team']['id'])==str(match[k+'Id']) and integer(sides[k].get('score'))==match['score'][i] for i,k in enumerate(('home','away')))
+    except (KeyError,IndexError,TypeError,AttributeError,ValueError): return False
+
 def coupon_result(day,mid):
     match=next((x for x in fixtures(day) if x['id']==mid),None)
     if not match: raise NBAError('Nie znaleziono meczu NBA.')
@@ -210,15 +224,7 @@ def coupon_result(day,mid):
     if not match['finished']: return out
     try:
         d=fetch('summary',event=mid)
-        c=d['header']['competitions'][0]
-        if str(c['id'])!=mid: return out
-        status=c['status']['type']
-        if status.get('completed') is not True or status.get('name')!='STATUS_FINAL': return out
-        sides={t['homeAway']:t for t in c['competitors']}
-        if any(str(sides[side]['team']['id'])!=match[side+'Id'] for side in ('home','away')): return out
-        for i,side in enumerate(('home','away')):
-            score=integer(sides[side].get('score'))
-            if score is not None and score!=match['score'][i]: return out
+        if not summary_matches(d,match): return out
         _,players=summary_stats(d)
         out.update(summaryAvailable=True,players={tid:players.get(tid,{}) for tid in (match['homeId'],match['awayId'])})
     except (NBAError,KeyError,IndexError,TypeError,AttributeError,ValueError): pass
@@ -238,8 +244,7 @@ def analyze(day,mid,n,include_injuries=False):
     def detail(mid):
         try:
             d=fetch('summary',event=mid)
-            c=(d.get('header',{}).get('competitions') or [{}])[0]
-            if str(c.get('id'))!=mid or c.get('status',{}).get('type',{}).get('completed') is not True: return mid,{},{}
+            if not summary_matches(d,matches[mid]): return mid,{},{}
             t,p=summary_stats(d);return mid,t,p
         except (NBAError,TypeError,ValueError,AttributeError,KeyError): return mid,{},{}
     with ThreadPoolExecutor(max_workers=3) as pool:

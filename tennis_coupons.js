@@ -285,7 +285,7 @@ function tcForm(d,n){
   try{
    const d=await callApi('tennis/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:config.n});
    if(my!==seq)return;
-   if(tcKey(d.fixture||{})!==tcKey(f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
+   if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
    it.analysis=d;it.error='';it.status=f.historySource?'Historia singli: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia singli')+': '+e.message;}
  }

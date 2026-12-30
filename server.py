@@ -158,6 +158,28 @@ def half_scores(competitor,total):
     if set(periods)!={1,2} or sum(periods.values())!=total: return None
     return [periods[1],periods[2]]
 
+def summary_matches(data, match, final=True):
+    """Bind the detailed ESPN report to the independently listed fixture."""
+    try:
+        cs=data['header']['competitions']
+        if not isinstance(cs,list) or len(cs)!=1: return False
+        c=cs[0]
+        if str(c['id'])!=str(match['fixture']['id']): return False
+        competitors=c['competitors']
+        if not isinstance(competitors,list) or len(competitors)!=2: return False
+        sides={t['homeAway']:t for t in competitors}
+        if set(sides)!= {'home','away'} or any(str(sides[k]['team']['id'])!=str(match['teams'][k]['id']) for k in sides): return False
+        if not final: return True
+        status=c['status']['type']
+        if not finished(match) or status.get('completed') is not True or status.get('name') not in ('STATUS_FINAL','STATUS_FULL_TIME') or re.search(r'penalt|extra time|aet',str(status.get('detail',''))+' '+str(status.get('description','')),re.I): return False
+        for side,t in sides.items():
+            value=t.get('score')
+            if isinstance(value,dict): value=value.get('value',value.get('displayValue'))
+            n=numeric(value)
+            if n is None or not n.is_integer() or n!=match['goals'][side]: return False
+        return True
+    except (KeyError,IndexError,TypeError,AttributeError,ValueError): return False
+
 def summary_halves(data,match):
     try: c=data['header']['competitions'][0]
     except (KeyError,IndexError,TypeError): return {}
@@ -601,6 +623,7 @@ def build_player_report(league,f,H,A,player_matches):
     future=f['fixture']['timestamp']>int(time.time())
     try:
         target_data=espn(league,'summary',event=f['fixture']['id'])
+        if not summary_matches(target_data,f,final=False): raise DataError('ESPN: niezgodna tożsamość składu.')
         target=summary_players(target_data)
         if future:
             for group in target_data.get('injuries',[]) or []:
@@ -623,7 +646,7 @@ def build_player_report(league,f,H,A,player_matches):
                 if p['played'] is not True: continue
                 opponent=next((x['name'] for x in m['teams'].values() if str(x['id'])!=tid),'')
                 venue='H' if str(m['teams']['home']['id'])==tid else 'A'
-                entry['history'].append({'date':fixture_info(m)['date'],'id':mid,'opponentId':str(next(x['id'] for x in m['teams'].values() if str(x['id'])!=tid)),'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
+                entry['history'].append({'date':fixture_info(m)['date'],'id':mid,'competition':m['league']['name'],'kickoff':m['fixture']['timestamp'],'opponentId':str(next(x['id'] for x in m['teams'].values() if str(x['id'])!=tid)),'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
         # A current club roster is not historical evidence. Only request for upcoming fixtures.
         roster={}
         if future:
@@ -855,6 +878,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
     def fetch(mid):
         try:
             data=espn(selected[mid]['league']['id'],'summary',event=mid)
+            if not summary_matches(data,selected[mid]): raise DataError('ESPN: niezgodne szczegóły meczu '+str(mid)+'.')
             if halves_only: return mid,{},confirmed_summary_halves(data,selected[mid]),{},None,None,None
             try: players=summary_players(data)
             except (TypeError,AttributeError,KeyError,ValueError): players={}
@@ -883,7 +907,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
             for k,side0 in [(own,side),(other,opp)]:
                 if side0 in hp:
                     k['Goals 1H'],k['Goals 2H']=hp[side0]
-            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'kickoff':m['fixture']['timestamp'],'goalTimeline':[{**g,'side':'own' if g['side']==side else 'opp'} for g in timelines[m['fixture']['id']]] if timelines.get(m['fixture']['id']) is not None else None,'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
+            result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'playerBoxComplete':bool(player_matches.get(m['fixture']['id'],{}).get(str(team))),'kickoff':m['fixture']['timestamp'],'goalTimeline':[{**g,'side':'own' if g['side']==side else 'opp'} for g in timelines[m['fixture']['id']]] if timelines.get(m['fixture']['id']) is not None else None,'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
     if halves_only:

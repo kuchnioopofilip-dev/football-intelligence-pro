@@ -236,7 +236,7 @@ def analyze(day,league,mid,n):
         cur=rosters.get(tid,{});players={pid:{**p,'inRoster':True,'history':[]} for pid,p in cur.items()};history=[]
         for x in hist:
             i=0 if x['homeId']==tid else 1;j=1-i;side=('home','away')[i];opp=('home','away')[j]
-            r={'id':x['id'],'date':x['date'],'kickoff':x['kickoff'],'opponent':x[opp],'venue':'H' if i==0 else 'A','pf':x['score'][i],'pa':x['score'][j],
+            r={'id':x['id'],'playerBoxComplete':bool(details.get(x['id'],{}).get(tid,{})),'date':x['date'],'kickoff':x['kickoff'],'opponent':x[opp],'venue':'H' if i==0 else 'A','pf':x['score'][i],'pa':x['score'][j],
                'qFor':(x['quarters'] or {}).get(side),'qAgainst':(x['quarters'] or {}).get(opp)}
             history.append(r)
             for pid,p in details.get(x['id'],{}).get(tid,{}).items():
