@@ -81,7 +81,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   ctOddsControl('hc')+
   '<div><label for="hcStat">Rodzaj statystyki</label><select id="hcStat">'+Object.entries(hcCategories).map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></div></div>'+
   ctControls('hc','hockey')+'<div class="actions"><button id="hcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="hcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="hcRefresh" type="button" disabled>Odśwież same kursy</button><button id="hcStop" type="button" disabled>Przerwij</button></div><progress id="hcProgress" max="1" value="0"></progress><p id="hcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
-  ctValueMarkup('hc','hokeja')+'<div id="hcCards"></div><div id="hcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="hcMatch">Mecz</label><select id="hcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="hcSearch">Szukaj typu / zawodnika</label><input id="hcSearch" type="search" placeholder="np. gole, tercja, zawodnik"></div></div><p id="hcTotals" class="muted"></p><div id="hcCandidates"></div></div>';
+  ctValueMarkup('hc','hokeja')+'<div id="hcDataStatus" class="card fi-data-status"><div class="fi-data-head"><strong>Status danych</strong><span>Przed pobraniem</span></div><small>Uruchom analizę, aby sprawdzić aktualność i dostępność historii.</small></div><div id="hcCards"></div><div id="hcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="hcMatch">Mecz</label><select id="hcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="hcSearch">Szukaj typu / zawodnika</label><input id="hcSearch" type="search" placeholder="np. gole, tercja, zawodnik"></div></div><p id="hcTotals" class="muted"></p><div id="hcCandidates"></div></div>';
  const valueView=ctValuePanel('hc');
  ctRestoreOdds('hc');
  const today=archiveToday();$('hcDate').min=today;$('hcDate').max=archiveDateShift(today,7);$('hcDate').value=today;
@@ -128,6 +128,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   const filter=c=>(stat==='all'||c.stat===stat)&&ctPassOdds(c,config.minOdds);
   const pool=upcoming.flatMap(f=>knownRows(f,now).filter(filter));
   const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
+  ctDataStatus('hc',upcoming,item,config.n,running,now);
   valueView.update(fresh,config,running);
   const sig=JSON.stringify([config.date,rangeOf(config),config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[hcKey(f),f.historySource,item(f)?.error,item(f)?.status]),pool.map(c=>[hcKey(c.fixture),rowKey(c),c.label,c.odds,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(sig!==fingerprint){
@@ -244,7 +245,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   }catch{/* Invalid cache must never prevent loading or scanning the page. */}
  }
  function reset(){
-  if(running)return;valueView.clear();seq++;previewSeq++;fiRankQueries.hc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
+  if(running)return;ctClearDataStatus('hc');valueView.clear();seq++;previewSeq++;fiRankQueries.hc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
   $('hcCards').innerHTML='';$('hcCandidates').innerHTML='';$('hcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('hcNavigator').hidden=true;$('hcRefresh').disabled=true;$('hcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';
  }
  for(const id of ['hcDate','hcRange','hcLeague','hcN','hcVenue','hcMinutes','hcCoverage'])$(id).onchange=reset;
@@ -279,7 +280,7 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    const d=await callApi('hockey/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
    if(my!==seq)return;
    if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   d.fiHistoryFetchedAt=new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia ligowa')+': '+e.message;}
  }
  function done(){

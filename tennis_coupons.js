@@ -87,7 +87,7 @@ function tcForm(d,n){
   ctOddsControl('tc')+
   '<div><label for="tcStat">Rodzaj statystyki</label><select id="tcStat">'+Object.entries(tcCategories).map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></div></div>'+
   '<details class="ct-filter"><summary>Filtry zaawansowane</summary><input type="hidden" id="tcVenue" value="all"><input type="hidden" id="tcMinutes" value="0"><label for="tcCoverage">Pokrycie danych</label><select id="tcCoverage"><option value="100">100% — pełna próba</option><option value="80">80% — dopuszczaj braki</option></select><small>Historia tylko zakończonych singli, w tym samym formacie (do dwóch albo trzech wygranych setów). Brak danych nie jest zerem.</small></details><button class="ct-link" type="button" data-fi-go="couponTracker">Moja skuteczność →</button>' +'<div class="actions"><button id="tcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="tcLeaguePreview" type="button">Sprawdź dostępne turnieje</button><button id="tcRefresh" type="button" disabled>Odśwież same kursy</button><button id="tcStop" type="button" disabled>Przerwij</button></div><progress id="tcProgress" max="1" value="0"></progress><p id="tcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie turnieje z aktywnej oferty Superbet.</p></div>'+
-  ctValueMarkup('tc','tenisa')+'<div id="tcCards"></div><div id="tcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="tcMatch">Mecz</label><select id="tcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="tcSearch">Szukaj typu / zawodnika</label><input id="tcSearch" type="search" placeholder="np. gemy, sety, Świątek"></div></div><p id="tcTotals" class="muted"></p><div id="tcCandidates"></div></div>';
+  ctValueMarkup('tc','tenisa')+'<div id="tcDataStatus" class="card fi-data-status"><div class="fi-data-head"><strong>Status danych</strong><span>Przed pobraniem</span></div><small>Uruchom analizę, aby sprawdzić aktualność i dostępność historii.</small></div><div id="tcCards"></div><div id="tcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="tcMatch">Mecz</label><select id="tcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="tcSearch">Szukaj typu / zawodnika</label><input id="tcSearch" type="search" placeholder="np. gemy, sety, Świątek"></div></div><p id="tcTotals" class="muted"></p><div id="tcCandidates"></div></div>';
  const valueView=ctValuePanel('tc');
  ctRestoreOdds('tc');
  const today=archiveToday();$('tcDate').min=today;$('tcDate').max=archiveDateShift(today,7);$('tcDate').value=today;
@@ -134,6 +134,7 @@ function tcForm(d,n){
   const filter=c=>(stat==='all'||c.stat===stat)&&ctPassOdds(c,config.minOdds);
   const pool=upcoming.flatMap(f=>knownRows(f,now).filter(filter));
   const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
+  ctDataStatus('tc',upcoming,item,config.n,running,now);
   valueView.update(fresh,config,running);
   const sig=JSON.stringify([config.date,rangeOf(config),config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[tcKey(f),f.historySource,item(f)?.error,item(f)?.status]),pool.map(c=>[tcKey(c.fixture),rowKey(c),c.label,c.odds,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(sig!==fingerprint){
@@ -250,7 +251,7 @@ function tcForm(d,n){
   }catch{/* Invalid cache must never prevent loading or scanning the page. */}
  }
  function reset(){
-  if(running)return;valueView.clear();seq++;previewSeq++;fiRankQueries.tc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
+  if(running)return;ctClearDataStatus('tc');valueView.clear();seq++;previewSeq++;fiRankQueries.tc='';config=null;games=[];details.clear();lastAttempt.clear();opened.clear();fingerprint='';matchFingerprint='';navigatorFingerprint='';scheduleWarning='';allShown=0;nextExpiry=Infinity;clearScanCache();
   $('tcCards').innerHTML='';$('tcCandidates').innerHTML='';$('tcMatch').replaceChildren(new Option('Wszystkie mecze','all'));$('tcNavigator').hidden=true;$('tcRefresh').disabled=true;$('tcStatus').textContent='Zmieniono ustawienia. Pobierz mecze ponownie.';
  }
  for(const id of ['tcDate','tcRange','tcLeague','tcN','tcVenue','tcMinutes','tcCoverage'])$(id).onchange=reset;
@@ -286,7 +287,7 @@ function tcForm(d,n){
    const d=await callApi('tennis/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:config.n});
    if(my!==seq)return;
    if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   it.analysis=d;it.error='';it.status=f.historySource?'Historia singli: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   d.fiHistoryFetchedAt=new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia singli: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia singli')+': '+e.message;}
  }
  function done(){

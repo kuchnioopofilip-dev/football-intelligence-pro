@@ -115,3 +115,64 @@ body.fi-polished .fi-coupon-workspace .fi-rank-count{font-size:12px;margin:6px 0
  body.fi-polished .fi-coupon-workspace .nbc-leg-title strong{font-size:14px}
 }
 @media(max-width:365px){body.fi-polished #ctHomeQuick .fi-quick-icon{display:none}body.fi-polished .fi-coupon-workspace .ct-coverage-grid{grid-template-columns:repeat(4,minmax(0,1fr))}body.fi-polished .fi-coupon-rail button{font-size:10px}}
+
+/* Simple workspace: slim menu, contextual analysis and touch-friendly reports. */
+.fi-mode-box{padding:9px 10px 12px;color:#c5bbda;display:grid;gap:7px}
+.fi-mode-box>span{font-size:11px;font-weight:650}
+.fi-mode-box>div{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:#1a1725;border:1px solid #49405f;border-radius:12px}
+.fi-mode-box button{min-height:40px;padding:7px 3px;border-radius:8px;font-size:12px;color:#d4cce7;background:transparent;border-color:transparent}
+.fi-mode-box button[aria-pressed=true]{background:#b4a5ff;color:#211738;font-weight:750;border-color:#c9baff}
+body[data-fi-mode=simple] .fi-advanced-home{display:none!important}
+body[data-fi-mode=simple] #dashboard .hero-actions{display:none}
+body[data-fi-mode=simple] #dashboard .dash-hero-grid{grid-template-areas:"hero hero" "quick quick" "report report" "ledger ledger"}
+body[data-fi-mode=simple] #dashboard .hero-inner{padding:20px}
+body[data-fi-mode=simple] #dashboard .hero{min-height:auto}
+body.fi-polished #ctHomeQuick button{min-height:74px}
+body.fi-polished #ctHomeQuick button:nth-child(-n+2){background:#242033;border-color:#494060}
+body.fi-polished #ctHomeQuick button[data-fi-go=couponTracker]{border-color:#665595;background:#302744}
+.fi-home-report{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.fi-home-report h2{margin:0 0 6px;font-size:18px}
+#fiHomeReportStats{font-size:13px;color:#c9c1db}
+.fi-context-rail{display:flex;flex-wrap:wrap;gap:6px;min-width:0;padding:7px;border:1px solid #49405c;border-radius:14px;background:#1e1b2b;margin:0 0 12px}
+.fi-context-rail button{font-size:12px;min-height:42px;padding:7px 11px;flex:0 1 auto;border-radius:9px;background:#292439;color:#d8d0ee;border-color:#514766;white-space:normal}
+.fi-context-rail button.selected{background:#b4a5ff;color:#211738;border-color:#c7baff;font-weight:750}
+.fi-report-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.fi-report-filters>div{min-width:0}
+.fi-report-filters label{margin:0 0 5px}
+.fi-data-status{margin:12px 0;padding:15px;display:grid;gap:10px}
+.fi-data-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fi-data-head span{font-size:12px;text-align:right}
+.fi-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fi-data-grid>div{display:grid;gap:4px;background:#1a1725;border:1px solid #453d58;border-radius:10px;padding:10px}
+.fi-data-grid strong{font-size:22px;color:#d7cbff;font-variant-numeric:tabular-nums}
+.fi-data-status small{color:#c4bbd6;font-size:12px;line-height:1.4}
+.fi-data-status small.nbc-notice{color:#f3c889}
+.fi-save-league{font-size:12px;min-height:36px;margin:5px 0 0;width:100%;border-radius:8px;color:#d9ceff;background:#262035}
+.fi-row-actions{margin-top:7px}
+.fi-row-actions summary{font-size:12px;color:#c9bbff;min-height:30px;cursor:pointer;line-height:1.5;padding:5px 0}
+.fi-row-actions>div{display:flex;flex-wrap:wrap;gap:5px;margin:3px 0}
+.fi-mini-action{font-size:11px;min-height:36px;border-radius:8px;padding:6px 9px;color:#d9ceff;background:#272137;border:1px solid #4d4361;white-space:normal;overflow-wrap:anywhere}
+.fi-audit-save{background:#322844;border-color:#77669e;color:#e3d8ff}
+.fi-favorite-row{display:flex;align-items:center;gap:8px;border-top:1px solid #40394c;padding:8px 0}
+.fi-favorite-open{flex:1;display:grid;text-align:left;gap:4px;min-width:0;padding:10px 12px;min-height:50px}
+.fi-favorite-open strong{white-space:normal;overflow-wrap:anywhere}
+.fi-favorite-row>button:last-child{flex:0 0 auto;min-height:44px}
+@media(max-width:800px){
+ body[data-fi-mode=simple] #dashboard .dash-hero-grid{grid-template-areas:"hero" "quick" "report" "ledger"}
+ .fi-mode-box button{min-height:44px}
+ .fi-report-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .fi-report-filters select,.fi-report-filters input{min-height:45px;padding-left:9px}
+ .fi-report-filters>div:last-child{grid-column:1/-1}
+ .fi-context-rail{gap:5px;padding:5px}
+ .fi-context-rail button{min-height:42px;font-size:11px;padding:6px 9px;flex:1 1 29%}
+ .fi-home-report{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+ .fi-home-report button{width:100%;min-height:44px}
+ .fi-data-status{padding:13px}
+ .fi-data-grid>div{padding:9px}
+ .fi-row-actions summary{min-height:36px}
+ .fi-mini-action{min-height:40px;font-size:12px}
+}
+
+body.fi-polished #dashboard .fi-home-report{grid-area:report;margin:0}
+body.fi-polished[data-fi-mode=advanced] #dashboard .dash-hero-grid{grid-template-areas:"hero ledger" "quick quick" "report report"}
+@media(max-width:800px){body.fi-polished[data-fi-mode=advanced] #dashboard .dash-hero-grid{grid-template-areas:"hero" "quick" "report" "ledger"}}
