@@ -4,6 +4,7 @@ from collections import Counter, OrderedDict, defaultdict
 from datetime import datetime, date, timedelta, timezone
 from urllib.request import Request, urlopen
 import superbet_public as sb
+import tennis_service_stats as service_stats
 from nba_coupons import active_price
 
 class TennisError(Exception): pass
@@ -161,7 +162,7 @@ def parse_espn(data,tour):
                         valid=False;break
                     wins[0 if xw else 1]+=1;sets.append([x,y])
                 if not valid or max(wins)!=expected or min(wins)>=expected or people[0]['winner'] is not (wins[0]>wins[1]) or people[1]['winner'] is not (wins[1]>wins[0]):continue
-                matches[mid]={'id':mid,'start':ts,'date':datetime.fromtimestamp(ts,sb.WARSAW).date().isoformat(),'tour':tour,'tournament':tournament,'bestOf':expected*2-1,'people':people,'sets':sets}
+                matches[mid]={'id':mid,'start':ts,'date':datetime.fromtimestamp(ts,sb.WARSAW).date().isoformat(),'tour':tour,'eventId':str(e.get('id') or tournament),'tournament':tournament,'bestOf':expected*2-1,'people':people,'sets':sets}
     return list(matches.values())
 def period(tour,start,end):
     key=(tour,start,end)
@@ -191,7 +192,7 @@ def identities(rows,wanted):
 def observation(r,i):
     a,b=r['people'][i],r['people'][1-i]
     sets=[[x[i],x[1-i]] for x in r['sets']]
-    return {'id':r['id'],'date':r['date'],'kickoff':r['start'],'opponent':b['name'],'opponentId':b['id'],'tournament':r['tournament'],'bestOf':r['bestOf'],'sets':sets,'won':a['winner'],'stats':{'own':a['stats'],'opp':b['stats']}}
+    return {'id':r['id'],'date':r['date'],'kickoff':r['start'],'opponent':b['name'],'opponentId':b['id'],'tournament':r['tournament'],'bestOf':r['bestOf'],'sets':sets,'won':a['winner'],'stats':{'own':a['stats'],'opp':b['stats']},'serviceSource':service_stats.SOURCE if a.get('serviceSource') or b.get('serviceSource') else ('ESPN' if a['stats'] or b['stats'] else None)}
 def history(day,league,id,n):
     f,_,_=detail(day,league,id);tours=TOURS[league]
     if not tours:raise TennisError('Brak potwierdzonego źródła historii tego turnieju.')
@@ -211,19 +212,29 @@ def history(day,league,id,n):
     if not all(len(x)==1 for x in ids) or next(iter(ids[0]))[0]!=next(iter(ids[1]))[0] or ids[0]==ids[1]:
         raise TennisError('ESPN: nie znaleziono jednoznacznej historii obojga zawodników.')
     ordered=sorted(seen.values(),key=lambda r:r['start'],reverse=True)
-    groups=[[observation(r,i) for r in ordered if r['bestOf']==f['bestOf'] for i,p in enumerate(r['people']) if (r['tour'],p['id']) in x][:n] for x in ids]
-    h2h=[observation(r,i) for r in ordered for i,p in enumerate(r['people']) if (r['tour'],p['id']) in ids[0] and (r['tour'],r['people'][1-i]['id']) in ids[1]][:10]
+    selected=[[(r,i) for r in ordered if r['bestOf']==f['bestOf'] for i,p in enumerate(r['people']) if (r['tour'],p['id']) in x][:n] for x in ids]
+    direct=[(r,i) for r in ordered for i,p in enumerate(r['people']) if (r['tour'],p['id']) in ids[0] and (r['tour'],r['people'][1-i]['id']) in ids[1]][:10]
+    # Only enrich selected existing observations; never substitute older
+    # matches for recent matches with missing service stats.
+    targets={(r['tour'],r['id']):r for group in selected+[direct] for r,_ in group}
+    extra=service_stats.enrich(ordered,list(targets.values()),name)
+    def obs(group):
+        return [observation(extra.get((r['tour'],r['id']),r),i) for r,i in group]
+    groups=[obs(group) for group in selected]
+    h2h=obs(direct)
     if f['kickoff']<=time.time():raise TennisError('Mecz już się rozpoczął.')
-    return {'fixture':f,'historyH':groups[0],'historyA':groups[1],'h2h':h2h,'provider':'ESPN','warnings':['Historia wyłącznie zakończonych singli w tym samym formacie setów. Brak statystyk nie jest zerem.']}
+    return {'fixture':f,'historyH':groups[0],'historyA':groups[1],'h2h':h2h,'provider':'ESPN + TennisMyLife' if extra else 'ESPN','serviceStatsProvider':service_stats.SOURCE if extra else None,'warnings':['Historia wyłącznie zakończonych singli w tym samym formacie setów. Brak statystyk nie jest zerem.','Statystyki serwisu z TennisMyLife tylko po jednoznacznym dopasowaniu obu zawodników, daty, turnieju i wyniku setów.']}
 
 def result(day,league,id,home,away,hi,ai,kickoff):
     wanted=[name(home),name(away)]
     if not all(wanted) or wanted[0]==wanted[1] or league not in TOURS:raise TennisError('Nieprawidłowa tożsamość meczu.')
-    matches={}
+    matches={};history_rows=[]
     for tour in TOURS[league]:
-        for r in period(tour,day-timedelta(days=1),day+timedelta(days=1)):
+        rows=period(tour,day-timedelta(days=1),day+timedelta(days=1));history_rows.extend(rows)
+        for r in rows:
             if abs(r['start']-kickoff)>12*3600 or {name(p['name']) for p in r['people']}!=set(wanted):continue
             matches[(tour,r['id'])]=r
     if len(matches)!=1:raise TennisError('ESPN: brak jednoznacznego ukończonego meczu.')
     r=next(iter(matches.values()));i=0 if name(r['people'][0]['name'])==wanted[0] else 1
+    r=service_stats.enrich(history_rows,[r],name).get((r['tour'],r['id']),r)
     return {'fixture':{'id':id,'homeId':hi,'awayId':ai,'finished':True},'summaryAvailable':True,'tennis':observation(r,i)}

@@ -34,3 +34,13 @@ test('tennis outcome settlement uses exact fixture and scores',()=>{
  assert.equal(ctSettle({sport:'tennis',fixture,market:'match:games',side:'over',threshold:30.5},out).status,'won');
  assert.equal(ctSettle({sport:'tennis',fixture,market:'match:aces',side:'over',threshold:9.5},out),null);
 });
+test('ace lines distinguish player, opponent, sum and handicap; a recorded zero is valid',()=>{
+ const r={...row,stats:{own:{aces:0,df:1},opp:{aces:8,df:3}}};
+ assert.deepEqual(tcEvaluate(r,{market:'match:aces1',side:'under',line:.5}).value,0);
+ assert.equal(tcEvaluate(r,{market:'match:aces2',side:'over',line:7.5}).hit,true);
+ assert.equal(tcEvaluate(r,{market:'match:aces',side:'over',line:7.5}).value,8);
+ assert.equal(tcEvaluate(r,{market:'match:aceshcp',side:'2',line:-7.5}).hit,true);
+ assert.equal(tcEvaluate(r,{market:'match:aces1',side:'over',line:7.5},'away').hit,true);
+ assert.equal(tcEvaluate(r,{market:'s1:aces',side:'over',line:7.5}).hit,null);
+ assert.equal(tcEvaluate({...r,stats:{own:{aces:0}}},{market:'match:aces',side:'under',line:2.5}).hit,null);
+});

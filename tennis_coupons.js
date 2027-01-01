@@ -1,7 +1,7 @@
 /* Tennis singles: confirmed match/set scores only, with the shared coupon and value tools. */
 const tcLeagueLabels=__TENNIS_LEAGUES_JSON__;
 const tcLeagues=()=>tcLeagueLabels;
-const tcCategories={all:'Wszystkie statystyki',winner:'Zwycięzca meczu',sets:'Sety i wygranie seta',games:'Liczba gemów',playerGames:'Gemy zawodnika',period:'1. i 2. set',handicap:'Handicapy gemowe / setowe',score:'Dokładny wynik',tiebreak:'Tie-breaki',aces:'Asy (jeśli dane dostępne)',df:'Podwójne błędy (jeśli dane dostępne)'};
+const tcCategories={all:'Wszystkie statystyki',winner:'Zwycięzca meczu',sets:'Sety i wygranie seta',games:'Liczba gemów',playerGames:'Gemy zawodnika',period:'1. i 2. set',handicap:'Handicapy gemowe / setowe',score:'Dokładny wynik',tiebreak:'Tie-breaki',aces:'Asy serwisowe',df:'Podwójne błędy'};
 function tcCategory(k){
  const [scope,market]=String(k).split(':');
  if(!['match','s1','s2'].includes(scope))return null;
@@ -15,6 +15,7 @@ const tcUpcoming=(f,now=Date.now())=>nbcUpcoming(f,now);
 const tcKey=f=>String(f.leagueId)+':'+String(f.id);
 function tcEvaluate(row,q,side='home'){
  const [scope,k]=String(q.market).split(':');
+ if(scope!=='match'&&/^(aces|df)/.test(k))return {value:null,hit:null};
  if(!['match','s1','s2'].includes(scope)||!Array.isArray(row?.sets)||!row.sets.length)return {value:null,hit:null};
  const sets=(scope==='match'?row.sets:row.sets.slice(Number(scope.slice(1))-1,Number(scope.slice(1)))).map(s=>side==='home'?s:[s[1],s[0]]);
  if(!sets.length||sets.some(s=>!Array.isArray(s)||s.length!==2||!s.every(Number.isInteger)||s[0]===s[1]))return {value:null,hit:null};
@@ -60,6 +61,16 @@ function tcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  }
  return [...items.values()].filter(Boolean);
 }
+function tcServiceCoverage(rows,n){
+ const recent=(rows||[]).slice(0,n),count=test=>recent.filter(test).length;
+ return {aces:count(r=>Number.isFinite(r.stats?.own?.aces)),total:count(r=>Number.isFinite(r.stats?.own?.aces)&&Number.isFinite(r.stats?.opp?.aces)),df:count(r=>Number.isFinite(r.stats?.own?.df))};
+}
+function tcServiceSummary(fixtures,get,n){
+ let h=0,own=0,total=0;
+ for(const f of fixtures){const d=get(f)?.analysis;if(!d)continue;h+=2*n;for(const rows of [d.historyH,d.historyA]){const c=tcServiceCoverage(rows,n);own+=c.aces;total+=c.total;}}
+ if(!h)return '';
+ return '<div class="ct-filter"><strong>Dostępność asów</strong><small>Asy zawodnika: '+own+'/'+h+' · suma asów obojga: '+total+'/'+h+' obserwacji w pobranych historiach. Braki nie są zerami. Źródło uzupełniające: <a href="https://stats.tennismylife.org/tennis-match-database" target="_blank" rel="noopener noreferrer">TennisMyLife</a> (użytek osobisty, niekomercyjny).</small></div>';
+}
 function tcForm(d,n){
  if(!d)return '';
  const h=(d.historyH||[]).slice(0,n),a=(d.historyA||[]).slice(0,n);
@@ -68,8 +79,8 @@ function tcForm(d,n){
  const hr=rates(h),ar=rates(a);
  const min=Math.min(h.length,a.length);
  const p=min>=Math.max(5,n)?((wins(h)+1)/(h.length+2)+(a.length-wins(a)+1)/(a.length+2))/2:null;
- const details=(rows,label)=>'<p><strong>'+esc(label)+'</strong> · '+wins(rows)+' / '+rows.length+' zwycięstw'+(rows.length?' · średnia gemów '+(rows.reduce((s,r)=>s+r.sets.reduce((t,x)=>t+x[0],0),0)/rows.length).toFixed(1):'')+'</p>'+
-   '<div class="ct-history-list">'+rows.map(r=>'<div class="ct-history-row"><div><strong>'+esc(r.opponent)+'</strong><small>'+esc(r.date)+' · '+esc(r.tournament||'')+'</small></div><b>'+esc(r.sets.map(s=>s.join(':')).join(' '))+'</b><span class="'+(r.won?'ct-good':'ct-bad')+'">'+(r.won?'W':'P')+'</span></div>').join('')+'</div>';
+ const details=(rows,label)=>'<p><strong>'+esc(label)+'</strong> · '+wins(rows)+' / '+rows.length+' zwycięstw'+(rows.length?' · średnia gemów '+(rows.reduce((s,r)=>s+r.sets.reduce((t,x)=>t+x[0],0),0)/rows.length).toFixed(1):'')+'</p><small>Asy zawodnika: '+tcServiceCoverage(rows,n).aces+'/'+n+' · suma asów: '+tcServiceCoverage(rows,n).total+'/'+n+' · podwójne błędy: '+tcServiceCoverage(rows,n).df+'/'+n+'</small>'+
+   '<div class="ct-history-list">'+rows.map(r=>'<div class="ct-history-row"><div><strong>'+esc(r.opponent)+'</strong><small>'+esc(r.date)+' · '+esc(r.tournament||'')+'</small><small>Asy: '+(Number.isFinite(r.stats?.own?.aces)?r.stats.own.aces:'—')+' : '+(Number.isFinite(r.stats?.opp?.aces)?r.stats.opp.aces:'—')+' · podwójne błędy: '+(Number.isFinite(r.stats?.own?.df)?r.stats.own.df:'—')+' : '+(Number.isFinite(r.stats?.opp?.df)?r.stats.opp.df:'—')+'</small></div><b>'+esc(r.sets.map(s=>s.join(':')).join(' '))+'</b><span class="'+(r.won?'ct-good':'ct-bad')+'">'+(r.won?'W':'P')+'</span></div>').join('')+'</div>';
  const h2h=d.h2h||[];
  return '<div class="card"><h3>Analiza meczu · forma zawodników</h3><div class="ct-metrics"><div><small>'+esc(d.fixture.home)+'</small><strong>'+(hr===null?'—':Math.round(hr*100)+'%')+'</strong><small>'+wins(h)+' / '+h.length+' wygranych</small></div><div><small>'+esc(d.fixture.away)+'</small><strong>'+(ar===null?'—':Math.round(ar*100)+'%')+'</strong><small>'+wins(a)+' / '+a.length+' wygranych</small></div></div>'+
  (p===null?'<p class="muted">Za mało meczów do oszacowania szans.</p>':'<p><strong>Szacunek z ostatniej formy: '+esc(d.fixture.home)+' '+Math.round(p*100)+'% · '+esc(d.fixture.away)+' '+(100-Math.round(p*100))+'%</strong></p><small>Prosty model formy, bez korekt siły przeciwników, nawierzchni lub kontuzji. Nie jest skalibrowaną prognozą.</small>')+
@@ -78,7 +89,7 @@ function tcForm(d,n){
 (function(){
  const root=$('tennisCoupons');if(!root)return;
  const options=(values,current)=>values.map(v=>'<option value="'+esc(String(v))+'" '+(v===current?'selected':'')+'>'+v+'</option>').join('');
- root.innerHTML='<div class="card nbc-head"><h2>Tenis ziemny · ATP / WTA</h2><p class="muted">ATP, WTA, United Cup, Challenger i dostępne turnieje · kursy Superbet PL · zakończone single ESPN. Listy zachowują ostatni odczyt po wygaśnięciu kursu.</p><div class="grid">'+
+ root.innerHTML='<div class="card nbc-head"><h2>Tenis ziemny · ATP / WTA</h2><p class="muted">ATP, WTA, United Cup, Challenger i dostępne turnieje · kursy Superbet PL · zakończone single ESPN, asy i podwójne błędy z TennisMyLife po potwierdzeniu meczu. Listy zachowują ostatni odczyt po wygaśnięciu kursu.</p><div class="grid">'+
   '<div><label for="tcDate">Data meczów (Polska)</label><input id="tcDate" type="date"></div>'+
   '<div><label for="tcRange">Zakres meczów</label><select id="tcRange"><option value="1">Wybrany dzień</option><option value="3">3 dni od daty</option><option value="7" selected>7 dni od daty</option></select></div>'+
   '<div><label for="tcLeague">Cykl / rozgrywki</label><select id="tcLeague"><option value="all">Wszystkie dostępne cykle</option>'+Object.entries(tcLeagues()).map(([v,n])=>'<option value="'+esc(v)+'">'+esc(n)+'</option>').join('')+'</select></div>'+
@@ -113,7 +124,7 @@ function tcForm(d,n){
  function leg(c){
   const pct=Math.round(c.hits/c.n*100),current=nbcFresh(c);
   return '<div class="nbc-leg" data-tc-leg="'+esc(nbcRankKey(c))+'"><div class="nbc-leg-title"><strong>'+esc(c.label)+'</strong><span class="nbc-price">'+money(c.odds)+'</span></div>'+(!current?'<small class="nbc-notice">Ostatni odczyt · kurs nieaktualny</small>':'')+
-   '<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+' · '+esc(c.fixture.date||'')+' '+esc(c.fixture.time)+' · '+esc(c.fixture.league||'')+'</small>'+(c.fixture.historySource?'<small>Źródło: '+esc(c.fixture.historySource)+' · '+esc(c.fixture.historyScope||'historia singli')+'</small>':'')+
+   '<small>'+esc(c.fixture.home)+' – '+esc(c.fixture.away)+' · '+esc(c.fixture.date||'')+' '+esc(c.fixture.time)+' · '+esc(c.fixture.league||'')+'</small>'+(c.fixture.historySource?'<small>Źródło: '+esc(c.stat==='aces'||c.stat==='df'?'ESPN / TennisMyLife':c.fixture.historySource)+' · '+esc(c.fixture.historyScope||'historia singli')+'</small>':'')+
    '<div class="nbc-hit"><span><i style="width:'+pct+'%"></i></span><span>'+pct+'% '+(c.samples.length>1?'minimum z obu prób':'trafień')+'</span></div>'+
    '<small>'+c.samples.map(x=>esc(x.label)+': '+x.hits+'/'+x.n).join(' · ')+'</small><small>Superbet: '+esc(c.marketName)+' · '+esc(c.selection)+'</small>'+ctHistory(c.samples)+'</div>';
  }
@@ -136,7 +147,7 @@ function tcForm(d,n){
   const fresh=nbcAllEligible(pool,config.hit,now),saved=nbcAllEligible(pool,config.hit,now,true);
   ctDataStatus('tc',upcoming,item,config.n,running,now);
   valueView.update(fresh,config,running);
-  const sig=JSON.stringify([config.date,rangeOf(config),config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[tcKey(f),f.historySource,item(f)?.error,item(f)?.status]),pool.map(c=>[tcKey(c.fixture),rowKey(c),c.label,c.odds,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
+  const sig=JSON.stringify([config.date,rangeOf(config),config.n,config.hit,config.minOdds,stat,running,upcoming.map(f=>[tcKey(f),f.historySource,item(f)?.error,item(f)?.status,item(f)?.analysis?.fiHistoryFetchedAt]),pool.map(c=>[tcKey(c.fixture),rowKey(c),c.label,c.odds,c.fetchedAt,c.hits,c.n,nbcFresh(c,now)])]);
   if(sig!==fingerprint){
    const oldRows=[...$('tcCards').querySelectorAll('[data-rank-key]')],anchor=oldRows.find(el=>el.getBoundingClientRect().bottom>80&&el.getBoundingClientRect().top<innerHeight),anchorKey=anchor?.dataset.rankKey,anchorTop=anchor?.getBoundingClientRect().top;
    const focus=nbcRankFocus('tc'),filtered=nbcRankMatches(saved,fiRankQueries.tc);
@@ -144,7 +155,7 @@ function tcForm(d,n){
    fingerprint=sig;lastLegs=[];allLines=saved;allShown=0;ctHistoryReset('tcCards');
    const targets=[{v:2,title:'Kurs około 2,00'},{v:3,title:'Kurs około 3,00'}];
    const withData=upcoming.filter(f=>item(f)?.analysis).length;
-   $('tcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+'<p class="muted">'+fresh.length+' aktualnych · '+(saved.length-fresh.length)+' ostatnich odczytów. '+upcoming.length+' meczów w terminarzu, '+withData+' z pobraną historią'+'. Oferta odświeża się podczas przeglądania.</p>'+nbcAllLinesJump(saved,'tc')+'<h2 id="tcSets">Zestawy dnia</h2><p class="muted">'+esc(config.date+(rangeOf(config)>1?' – '+archiveDateShift(config.date,rangeOf(config)-1):''))+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% · kurs od '+ctOddsLabel(config.minOdds)+' · '+esc(tcCategories[stat])+'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
+   $('tcCards').innerHTML='<div class="card">'+ctHitPanel(pool,config.hit,running,true)+tcServiceSummary(upcoming,item,config.n)+'<p class="muted">'+fresh.length+' aktualnych · '+(saved.length-fresh.length)+' ostatnich odczytów. '+upcoming.length+' meczów w terminarzu, '+withData+' z pobraną historią'+'. Oferta odświeża się podczas przeglądania.</p>'+nbcAllLinesJump(saved,'tc')+'<h2 id="tcSets">Zestawy dnia</h2><p class="muted">'+esc(config.date+(rangeOf(config)>1?' – '+archiveDateShift(config.date,rangeOf(config)-1):''))+' · L'+config.n+' · min. '+Math.round(config.hit*100)+'% · kurs od '+ctOddsLabel(config.minOdds)+' · '+esc(tcCategories[stat])+'. Łączny kurs to iloczyn cen, nie potwierdzenie przyjęcia kuponu.</p><div class="nbc-grid">'+targets.map(t=>{
     const b=nbcBuildFiltered(fresh,t.v,now,config.hit);if(b)lastLegs.push(...b.legs);
     return '<div class="nbc-card"><h3>'+esc(t.title)+'</h3>'+(b?'<div class="nbc-odds">'+money(b.odds)+'</div>'+ctTicketFloor(b)+'<p class="nbc-time">'+(b.legs.length===1?'Singiel · 1 mecz':b.legs.length+' różnych meczów')+'</p>'+
      (b.nearTarget===false?'<p class="nbc-notice">Najbliższy znaleziony kurs poza zakresem '+money(t.v*.90)+'–'+money(t.v*1.12)+'.</p>':'')+b.legs.map(leg).join(''):'<p class="muted">Brak aktualnych typów do zestawu z wybranymi filtrami.</p>')+'</div>';
@@ -282,12 +293,12 @@ function tcForm(d,n){
   }catch(e){if(my===seq){if(it.offer)it.offer={...it.offer,matched:false};markUnconfirmed(it);it.error='Superbet: '+e.message;autoRetryAt=Date.now()+90000;}return false;}
  }
  async function fetchHistory(f,my){
-  const it=item(f);if(!it||it.analysis||my!==seq||!tcUpcoming(f)||!it.offer?.matched||!it.offer.quotes?.length)return;
+  const it=item(f);if(!it||it.analysis?.fiServiceStatsChecked===true||my!==seq||!tcUpcoming(f)||!it.offer?.matched||!it.offer.quotes?.length)return;
   try{
    const d=await callApi('tennis/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:config.n});
    if(my!==seq)return;
    if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   d.fiHistoryFetchedAt=new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia singli: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   d.fiHistoryFetchedAt=new Date().toISOString();d.fiServiceStatsChecked=true;it.analysis=d;it.error='';it.status=f.historySource?'Historia singli: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia singli')+': '+e.message;}
  }
  function done(){
@@ -300,7 +311,7 @@ function tcForm(d,n){
    const f=fs[i];if(!quiet)$('tcStatus').textContent='Superbet '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;
    if(f.analysisAvailable===false){if(!quiet)$('tcProgress').value=i+1;render();continue;}
    const available=await refresh(f,my);if(my!==seq)return;
-   if(history&&available&&!item(f)?.analysis){if(!quiet)$('tcStatus').textContent='Historia '+(f.historySource||'ligowa')+' '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;await fetchHistory(f,my);}
+   if(history&&available&&item(f)?.analysis?.fiServiceStatsChecked!==true){if(!quiet)$('tcStatus').textContent='Historia '+(f.historySource||'ligowa')+' '+(i+1)+'/'+fs.length+' · '+f.home+' – '+f.away;await fetchHistory(f,my);}
    if(my!==seq)return;if(!quiet)$('tcProgress').value=i+1;render();if(!quiet&&Date.now()-lastSavedAt>=5000)saveScan();
   }
  }
