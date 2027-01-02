@@ -290,3 +290,74 @@ function ctDataStatus(prefix,fixtures,get,n,running,now=Date.now()){
 }
 
 function ctClearDataStatus(prefix){const el=$(prefix+'DataStatus');if(!el)return;delete el.dataset.sig;el.innerHTML='<div class="fi-data-head"><strong>Status danych</strong><span>Przed pobraniem</span></div><small>Uruchom analizę, aby sprawdzić aktualność i dostępność historii.</small>';}
+
+/* A scan belongs to this tab, not its JavaScript timer. The server continues
+   fetching while mobile Safari/Chrome suspends the tab. Never renew a quote's
+   original timestamp just because its result has been downloaded. */
+function fiBgKey(path,params){return JSON.stringify([path,Object.entries(params).map(([k,v])=>[k,String(v)]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)]);}
+function fiBgMessage(prefix,msg){const el=$(prefix+'Background');if(el)el.textContent=msg;}
+const fiBgStorage=prefix=>'fi-background-scan-v1:'+prefix;
+const fiBgFields=['League','Date','Range','N','Min','MinOdds','Stat','Venue','Minutes','Coverage'];
+function fiBgRead(prefix){try{const x=JSON.parse(sessionStorage.getItem(fiBgStorage(prefix))||'null');return x&&/^[a-f0-9]{48}$/.test(x.token)&&Date.now()-x.created<57*60000?x:null;}catch{return null;}}
+function fiBgClear(prefix,token){try{const x=fiBgRead(prefix);if(!x||x.token===token)sessionStorage.removeItem(fiBgStorage(prefix));}catch{}}
+function fiBgRestore(prefix,start){
+ const saved=fiBgRead(prefix);if(!saved||typeof fetch!=='function'||typeof crypto==='undefined')return;
+ if(saved.plan?.date<archiveToday()){fiBgClear(prefix,saved.token);return;}
+ // Restore settings from this tab only, including a dynamically discovered league.
+ for(const field of fiBgFields){const el=$(prefix+field),v=saved.controls?.[field];if(!el||typeof v!=='string')continue;
+  if(field==='League'&&el.options&&!Array.from(el.options).some(o=>o.value===v))el.add(new Option(v,v));
+  el.value=v;
+ }
+ start();
+}
+async function fiBgOpen(prefix,plan){
+ if(typeof fetch!=='function'||typeof crypto==='undefined'||typeof crypto.getRandomValues!=='function')return null;
+ const saved=fiBgRead(prefix),resume=saved&&JSON.stringify(saved.plan)===JSON.stringify(plan);
+ const token=resume?saved.token:Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');
+ const controls={};for(const field of fiBgFields){const el=$(prefix+field);if(el)controls[field]=String(el.value);}
+ try{sessionStorage.setItem(fiBgStorage(prefix),JSON.stringify({token,plan,controls,created:resume?saved.created:Date.now()}));}catch{}
+ const post=async(path,data)=>{const r=await fetch('/api/background-scan/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Błąd serwera.');return d;};
+ fiBgMessage(prefix,resume?'Skan w tle: odzyskiwanie postępu…':'Uruchamianie skanu na serwerze…');
+ let state='queued',cursor=0,stopped=false,lost=false,failed=false,more=false,lastMessage='',errors=0;
+ const entries=new Map();
+ try{const d=await post('start',{token,plan});state=d.state;lastMessage=d.message;}catch(e){
+  fiBgClear(prefix,token);fiBgMessage(prefix,'Skan w tle niedostępny: '+e.message+' Analiza w aktywnej aplikacji.');return null;
+ }
+ fiBgMessage(prefix,'Skan w tle uruchomiony — możesz przełączyć aplikację.');
+ function report(d){state=d.state;more=!!d.more;lastMessage=d.message||'';errors=d.errors||0;fiBgMessage(prefix,'Skan w tle: '+(d.total?d.processed+'/'+d.total+' meczów · ':'')+lastMessage);}
+ async function poll(){
+  const r=await fetch('/api/background-scan/status?'+new URLSearchParams({token,cursor}),{cache:'no-store'});
+  if(r.status===404){lost=true;fiBgMessage(prefix,'Skan na serwerze wygasł. Wznawiam pobieranie w aplikacji.');return;}
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const d=await r.json();if(!Array.isArray(d.entries)||!Number.isInteger(d.cursor)||d.cursor<cursor)throw Error('Niekompletny postęp.');
+  for(const entry of d.entries)entries.set(entry.key,entry);
+  cursor=d.cursor;report(d);
+ }
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ async function get(path,params){
+  const key=fiBgKey(path,params);
+  // Always make at least one status request, even when reattaching to a job
+  // that already finished before the tab resumed.
+  while(!stopped&&!lost){
+   if(entries.has(key)){const e=entries.get(key);entries.delete(key);if(e.error)throw Error(e.error);return e.data;}
+   if(cursor>0&&!more&&!['queued','running'].includes(state))break;
+   try{await poll();failed=false;}catch(e){
+    if(failed){lost=true;fiBgMessage(prefix,'Brak kontaktu ze skanem na serwerze. Wznawiam pobieranie w aplikacji.');break;}
+    failed=true;await wait(2500);continue;
+   }
+   if(!entries.has(key)&&!more&&['queued','running'].includes(state))await wait(1200);
+   else if(!entries.has(key)&&!more&&!['queued','running'].includes(state))break;
+  }
+  if(stopped)throw Error('Przerwano skan.');
+  return callApi(path,params);
+ }
+ return {get,finish(){
+   fiBgClear(prefix,token);entries.clear();
+   if(lost)return;
+   if(state==='partial'||state==='cancelled'||errors)fiBgMessage(prefix,'Skan w tle: '+lastMessage+' Kursy są sprawdzane ponownie po powrocie.');
+   else fiBgMessage(prefix,'Pobrano dane ze skanu w tle. Aktualność kursów jest sprawdzana ponownie.');
+   if(['queued','running'].includes(state))post('cancel',{token}).catch(()=>{});
+  },cancel(){
+   stopped=true;entries.clear();fiBgClear(prefix,token);fiBgMessage(prefix,'Skan w tle przerwany.');post('cancel',{token}).catch(()=>{});
+  }};
+}

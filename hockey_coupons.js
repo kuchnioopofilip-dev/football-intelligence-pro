@@ -80,11 +80,13 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   '<div><label for="hcMin">Minimum trafień historycznych (%)</label><select id="hcMin">'+[10,20,30,40,50,60,70,80,90,100].map(v=>'<option value="'+v+'" '+(v===60?'selected':'')+'>'+v+'%</option>').join('')+'</select></div>'+
   ctOddsControl('hc')+
   '<div><label for="hcStat">Rodzaj statystyki</label><select id="hcStat">'+Object.entries(hcCategories).map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></div></div>'+
-  ctControls('hc','hockey')+'<div class="actions"><button id="hcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="hcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="hcRefresh" type="button" disabled>Odśwież same kursy</button><button id="hcStop" type="button" disabled>Przerwij</button></div><progress id="hcProgress" max="1" value="0"></progress><p id="hcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
+  ctControls('hc','hockey')+'<div class="actions"><button id="hcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="hcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="hcRefresh" type="button" disabled>Odśwież same kursy</button><button id="hcStop" type="button" disabled>Przerwij</button></div><progress id="hcProgress" max="1" value="0"></progress><p id="hcBackground" class="muted" role="status">Skan w tle: możesz przełączyć aplikację po rozpoczęciu.</p><p id="hcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
   ctValueMarkup('hc','hokeja')+'<div id="hcDataStatus" class="card fi-data-status"><div class="fi-data-head"><strong>Status danych</strong><span>Przed pobraniem</span></div><small>Uruchom analizę, aby sprawdzić aktualność i dostępność historii.</small></div><div id="hcCards"></div><div id="hcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="hcMatch">Mecz</label><select id="hcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="hcSearch">Szukaj typu / zawodnika</label><input id="hcSearch" type="search" placeholder="np. gole, tercja, zawodnik"></div></div><p id="hcTotals" class="muted"></p><div id="hcCandidates"></div></div>';
  const valueView=ctValuePanel('hc');
  ctRestoreOdds('hc');
  const today=archiveToday();$('hcDate').min=today;$('hcDate').max=archiveDateShift(today,7);$('hcDate').value=today;
+ let bg=null;
+ const scanCall=(path,params)=>bg?bg.get(path,params):callApi(path,params);
  let seq=0,running=false,autoBusy=false,autoRetryAt=0,config=null,games=[],details=new Map(),fingerprint='',lastLegs=[],matchFingerprint='',navigatorFingerprint='',nextExpiry=Infinity,searchTimer=null,opened=new Set(),scheduleWarning='',allLines=[],allShown=0;
  const lastAttempt=new Map(),cacheKey='fi-hockey-scan-v1',viewKey=cacheKey+'-view';
  let previewSeq=0;
@@ -261,26 +263,26 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  $('hcCards').addEventListener('input',e=>{if(e.target.id!=='hcRankSearch'||!config)return;fiRankQueries.hc=e.target.value;allShown=0;showMoreLines();saveView();});
  $('hcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank('hc');return;}if(e.target.closest('#hcAllMore')&&config){showMoreLines();saveView();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('hcMin').value=b.dataset.ctHit;$('hcMin').onchange();});
  $('hcStat').onchange=()=>{render();saveView();};$('hcMatch').onchange=()=>{render();saveView();};$('hcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();saveView();},160);};
- $('hcStop').onclick=()=>{seq++;setBusy(false);$('hcStatus').textContent='Przerwano. Zachowano już pobrane wyniki.';render();saveScan();};
+ $('hcStop').onclick=()=>{seq++;if(bg){bg.cancel();bg=null;}setBusy(false);$('hcStatus').textContent='Przerwano. Zachowano już pobrane wyniki.';render();saveScan();};
  async function refresh(f,my){
   const it=item(f);if(!it||!hcUpcoming(f)||my!==seq)return false;
   lastAttempt.set(hcKey(f),Date.now());
   try{
-   const offer=await callApi('hockey/coupon-quotes',{date:f.date,id:f.id,league:f.leagueId});
+   const offer=await scanCall('hockey/coupon-quotes',{date:f.date,id:f.id,league:f.leagueId});
    if(my!==seq)return false;
    if(!offer||typeof offer.matched!=='boolean'||offer.matched&&!Array.isArray(offer.quotes))throw Error('Niekompletna odpowiedź.');
    it.offer=offer;it.error='';it.status=offer.matched?(offer.quotes||[]).length+' zweryfikowanych kursów · '+(it.analysis?'Historia gotowa.':'Oczekiwanie na historię ligową.'):(offer.reason||'Brak aktywnej oferty.');
    if(it.analysis)recompute(f);else markUnconfirmed(it);
-   return nbcOfferFresh(offer,f);
+   return bg?!!offer.matched&&!!offer.quotes?.length:nbcOfferFresh(offer,f);
   }catch(e){if(my===seq){if(it.offer)it.offer={...it.offer,matched:false};markUnconfirmed(it);it.error='Superbet: '+e.message;autoRetryAt=Date.now()+90000;}return false;}
  }
  async function fetchHistory(f,my){
   const it=item(f);if(!it||it.analysis||my!==seq||!hcUpcoming(f)||!it.offer?.matched||!it.offer.quotes?.length)return;
   try{
-   const d=await callApi('hockey/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
+   const d=await scanCall('hockey/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
    if(my!==seq)return;
    if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   d.fiHistoryFetchedAt=new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   d.fiHistoryFetchedAt=d.fiHistoryFetchedAt||new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa: '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia ligowa')+': '+e.message;}
  }
  function done(){
@@ -320,7 +322,8 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   if(!same)reset();
   const my=++seq;config=requested;setBusy(true);render();$('hcStatus').textContent='Pobieranie terminarza Superbet…';$('hcProgress').value=0;
   try{
-   const schedule=await callApi('hockey/coupon-fixtures',{date:config.date,league:config.league,days:rangeOf(config)});if(my!==seq)return;
+   const job=await fiBgOpen('hc',{sport:'hockey',date:config.date,days:rangeOf(config),league:config.league,n:ctDepth(config.n,config.filters)});if(my!==seq){job?.cancel();return;}bg=job;
+   const schedule=await scanCall('hockey/coupon-fixtures',{date:config.date,league:config.league,days:rangeOf(config)});if(my!==seq)return;
    if(!Array.isArray(schedule.matches))throw Error('Niekompletny terminarz.');
    scheduleWarning=schedule.unavailable?.length?'Niepełne dane z '+schedule.unavailable.length+' lig.':'';
    if(Array.isArray(schedule.leagueOptions))fillLeagues(schedule.leagueOptions,config.league);
@@ -333,11 +336,12 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    for(const f of games)if(!item(f))details.set(hcKey(f),{status:f.analysisAvailable===false?'Brak potwierdzonej historii.':'Oczekuje na kursy Superbet…',rows:[]});
    render();if(!games.length){done();return;}
    await refreshGames(my,games,false,true);if(my!==seq)return;
+   if(bg){bg.finish();bg=null;}
    const stale=games.filter(f=>eligible(f)&&item(f)?.analysis&&item(f)?.offer?.matched&&Date.now()-Date.parse(item(f).offer.fetchedAt)>120000);
    if(stale.length)await refreshGames(my,stale);
    if(my===seq)done();
   }catch(e){if(my===seq)$('hcStatus').textContent=e.message+(games.length?' Zachowano poprzednią analizę.':'');}
-  finally{if(my===seq){setBusy(false);render();saveScan();}}
+  finally{if(my===seq){if(bg){bg.finish();bg=null;}setBusy(false);render();saveScan();}}
  };
  async function autoRefresh(){
   if(!config||running||autoBusy||document.hidden||document.body.dataset.view!=='hockeyCoupons')return;
@@ -351,4 +355,6 @@ function hcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  document.addEventListener('visibilitychange',()=>{if(config){if(document.hidden){saveView();saveScan();}else{render();autoRefresh();}}});
  if(typeof window!=='undefined'&&window.addEventListener)window.addEventListener('pagehide',saveScan);
  restoreScan();
+ fiBgRestore('hc',()=>safelyResume());
+ function safelyResume(){if(!running)$('hcStart').onclick();}
 })();

@@ -125,10 +125,12 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   '<div><label for="fcMin">Minimum trafień historycznych (%)</label><select id="fcMin">'+[10,20,30,40,50,60,70,80,90,100].map(v=>'<option value="'+v+'" '+(v===60?'selected':'')+'>'+v+'%</option>').join('')+'</select></div>'+
   ctOddsControl('fc')+
   '<div><label for="fcStat">Rodzaj statystyki</label><select id="fcStat">'+Object.entries(fcCategories).map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></div></div>'+
-  ctControls('fc','football')+'<div class="actions"><button id="fcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="fcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="fcRefresh" type="button" disabled>Odśwież same kursy</button><button id="fcStop" type="button" disabled>Przerwij</button></div><progress id="fcProgress" max="1" value="0"></progress><p id="fcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
+  ctControls('fc','football')+'<div class="actions"><button id="fcStart" class="primary" type="button">Pobierz mecze i generuj</button><button id="fcLeaguePreview" type="button">Sprawdź dostępne ligi</button><button id="fcRefresh" type="button" disabled>Odśwież same kursy</button><button id="fcStop" type="button" disabled>Przerwij</button></div><progress id="fcProgress" max="1" value="0"></progress><p id="fcBackground" class="muted" role="status">Skan w tle: możesz przełączyć aplikację po rozpoczęciu.</p><p id="fcStatus" role="status" aria-live="polite" class="muted">Wybierz datę i zakres. Wyszukamy wszystkie ligi z aktywnej oferty Superbet.</p></div>'+
   '<div id="fcDataStatus" class="card fi-data-status"><div class="fi-data-head"><strong>Status danych</strong><span>Przed pobraniem</span></div><small>Uruchom analizę, aby sprawdzić aktualność i dostępność historii.</small></div><div id="fcCards"></div><div id="fcNavigator" class="card" hidden><h2>Typy spełniające filtr</h2><div class="grid"><div><label for="fcMatch">Mecz</label><select id="fcMatch"><option value="all">Wszystkie mecze</option></select></div><div><label for="fcSearch">Szukaj typu / zawodnika</label><input id="fcSearch" type="search" placeholder="np. gole, rożne, zawodnik"></div></div><p id="fcTotals" class="muted"></p><div id="fcCandidates"></div></div>';
  ctRestoreOdds('fc');
  const today=archiveToday();$('fcDate').min=today;$('fcDate').max=archiveDateShift(today,7);$('fcDate').value=today;
+ let bg=null;
+ const scanCall=(path,params)=>bg?bg.get(path,params):callApi(path,params);
  let seq=0,running=false,autoBusy=false,autoRetryAt=0,config=null,games=[],details=new Map(),fingerprint='',lastLegs=[],matchFingerprint='',navigatorFingerprint='',nextExpiry=Infinity,searchTimer=null,opened=new Set(),scheduleWarning='',allLines=[],allShown=0;
  const lastAttempt=new Map(),cacheKey='fi-football-scan-v1',viewKey=cacheKey+'-view';
  let previewSeq=0;
@@ -304,26 +306,26 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  $('fcCards').addEventListener('input',e=>{if(e.target.id!=='fcRankSearch'||!config)return;fiRankQueries.fc=e.target.value;allShown=0;showMoreLines();saveView();});
  $('fcCards').addEventListener('click',e=>{if(e.target.closest('[data-rank-jump]')){nbcJumpToRank('fc');return;}if(e.target.closest('#fcAllMore')&&config){showMoreLines();saveView();return;}const b=e.target.closest('button[data-ct-hit]');if(!b||running||!config)return;$('fcMin').value=b.dataset.ctHit;$('fcMin').onchange();});
  $('fcStat').onchange=()=>{render();saveView();};$('fcMatch').onchange=()=>{render();saveView();};$('fcSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();saveView();},160);};
- $('fcStop').onclick=()=>{seq++;setBusy(false);$('fcStatus').textContent='Przerwano. Zachowano już pobrane wyniki.';render();saveScan();};
+ $('fcStop').onclick=()=>{seq++;if(bg){bg.cancel();bg=null;}setBusy(false);$('fcStatus').textContent='Przerwano. Zachowano już pobrane wyniki.';render();saveScan();};
  async function refresh(f,my){
   const it=item(f);if(!it||!fcUpcoming(f)||my!==seq)return false;
   lastAttempt.set(fcKey(f),Date.now());
   try{
-   const offer=await callApi('superbet/quotes',{date:f.date,id:f.id,league:f.leagueId});
+   const offer=await scanCall('superbet/quotes',{date:f.date,id:f.id,league:f.leagueId});
    if(my!==seq)return false;
    if(!offer||typeof offer.matched!=='boolean'||offer.matched&&!Array.isArray(offer.quotes))throw Error('Niekompletna odpowiedź.');
    it.offer=offer;it.error='';it.status=offer.matched?(offer.quotes||[]).length+' zweryfikowanych kursów · '+(it.analysis?'Historia gotowa.':'Oczekiwanie na historię '+(f.historySource||'ESPN')+'.'):(offer.reason||'Brak aktywnej oferty.');
    if(it.analysis)recompute(f);else markUnconfirmed(it);
-   return nbcOfferFresh(offer,f);
+   return bg?!!offer.matched&&!!offer.quotes?.length:nbcOfferFresh(offer,f);
   }catch(e){if(my===seq){if(it.offer)it.offer={...it.offer,matched:false};markUnconfirmed(it);it.error='Superbet: '+e.message;autoRetryAt=Date.now()+90000;}return false;}
  }
  async function fetchHistory(f,my){
   const it=item(f);if(!it||it.analysis||my!==seq||!fcUpcoming(f)||!it.offer?.matched||!it.offer.quotes?.length)return;
   try{
-   const d=await callApi('football/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
+   const d=await scanCall('football/coupon-history',{date:f.date,league:f.leagueId,id:f.id,n:ctDepth(config.n,config.filters)});
    if(my!==seq)return;
    if(!ctFixtureSame(d.fixture,f)||!Array.isArray(d.historyH)||!Array.isArray(d.historyA))throw Error('Niespójna historia meczu.');
-   d.fiHistoryFetchedAt=new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa '+f.historySource+': '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
+   d.fiHistoryFetchedAt=d.fiHistoryFetchedAt||new Date().toISOString();it.analysis=d;it.error='';it.status=f.historySource?'Historia ligowa '+f.historySource+': '+d.historyH.length+'/'+d.historyA.length+' meczów.':'Historia gotowa.';recompute(f);
   }catch(e){if(my===seq)it.error=(f.historySource||'Historia ESPN')+': '+e.message;}
  }
  function done(){
@@ -363,7 +365,8 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
   if(!same)reset();
   const my=++seq;config=requested;setBusy(true);render();$('fcStatus').textContent='Pobieranie terminarza ESPN i Superbet…';$('fcProgress').value=0;
   try{
-   const schedule=await callApi('football/coupon-fixtures',{date:config.date,league:config.league,days:rangeOf(config)});if(my!==seq)return;
+   const job=await fiBgOpen('fc',{sport:'football',date:config.date,days:rangeOf(config),league:config.league,n:ctDepth(config.n,config.filters)});if(my!==seq){job?.cancel();return;}bg=job;
+   const schedule=await scanCall('football/coupon-fixtures',{date:config.date,league:config.league,days:rangeOf(config)});if(my!==seq)return;
    if(!Array.isArray(schedule.matches))throw Error('Niekompletny terminarz.');
    scheduleWarning=schedule.unavailable?.length?'Niepełne dane z '+schedule.unavailable.length+' lig.':'';
    if(Array.isArray(schedule.leagueOptions))fillLeagues(schedule.leagueOptions,config.league);
@@ -383,11 +386,12 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    for(const f of games)if(!item(f))details.set(fcKey(f),{status:f.analysisAvailable===false?'Brak potwierdzonej historii.':'Oczekuje na kursy Superbet…',rows:[]});
    render();if(!games.length){done();return;}
    await refreshGames(my,games,false,true);if(my!==seq)return;
+   if(bg){bg.finish();bg=null;}
    const stale=games.filter(f=>eligible(f)&&item(f)?.analysis&&item(f)?.offer?.matched&&Date.now()-Date.parse(item(f).offer.fetchedAt)>120000);
    if(stale.length)await refreshGames(my,stale);
    if(my===seq)done();
   }catch(e){if(my===seq)$('fcStatus').textContent=e.message+(games.length?' Zachowano poprzednią analizę.':'');}
-  finally{if(my===seq){setBusy(false);render();saveScan();}}
+  finally{if(my===seq){if(bg){bg.finish();bg=null;}setBusy(false);render();saveScan();}}
  };
  async function autoRefresh(){
   if(!config||running||autoBusy||document.hidden||document.body.dataset.view!=='footballCoupons')return;
@@ -401,4 +405,6 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
  document.addEventListener('visibilitychange',()=>{if(config){if(document.hidden){saveView();saveScan();}else{render();autoRefresh();}}});
  if(typeof window!=='undefined'&&window.addEventListener)window.addEventListener('pagehide',saveScan);
  restoreScan();
+ fiBgRestore('fc',()=>safelyResume());
+ function safelyResume(){if(!running)$('fcStart').onclick();}
 })();

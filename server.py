@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 
 import nba
+import background_scans
 import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
@@ -1220,6 +1221,115 @@ def html():
     s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony koszykówki</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="hockeyCoupons">Kupony hokejowe</button><button data-tab="tennisCoupons">Tenis ATP / WTA</button><button data-tab="couponTracker">Skuteczność typów</button><button data-tab="favorites">Ulubione</button>',1)
     s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>KOSZYKÓWKA</span><strong>Kupony koszykówki</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="hockeyCoupons"><span>HOKEJ</span><strong>Kupony hokejowe</strong></button><button type="button" data-fi-go="tennisCoupons"><span>TENIS</span><strong>ATP / WTA</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
     return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8').replace('__FOOTBALL_BACKUP_JSON__',json.dumps({k:v[1]+' ('+v[0]+')' for k,v in superbet_odds.SCHEDULE_ONLY.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('hockey_coupons.js').read_text(encoding='utf-8').replace('__HOCKEY_LEAGUES_JSON__',json.dumps({k:v[0] for k,v in hockey_data.LEAGUES.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('tennis_coupons.js').read_text(encoding='utf-8').replace('__TENNIS_LEAGUES_JSON__',json.dumps(tennis.LEAGUES,ensure_ascii=False))+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('workspace_ui.js').read_text(encoding='utf-8')+'\n</script>',1)
+# Shared dispatch: normal HTTP API and finite background jobs use the same
+# providers, identities, validation and timestamps.
+SCAN_PATHS={'superbet/quotes','football/coupon-fixtures','football/coupon-history',
+            'hockey/coupon-fixtures','hockey/coupon-quotes','hockey/coupon-history',
+            'tennis/coupon-fixtures','tennis/coupon-quotes','tennis/coupon-history',
+            'nba/fixtures','nba/coupon-quotes','nba/coupon-history',
+            'eurobasket/fixtures','eurobasket/coupon-quotes','eurobasket/coupon-history'}
+SCAN_JOBS=background_scans.ScanManager()
+
+def scan_api(path,params):
+    val=lambda k,default='':str(params.get(k,default))
+    league=val('league');d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date()
+    if path=='nba/fixtures':
+        return {'matches':nba.fixtures(d.isoformat()),'provider':'ESPN'}
+    if not today<=d<=today+timedelta(days=7):raise ValueError()
+    if path=='football/coupon-fixtures':
+        days=int(val('days','1'))
+        if days not in (1,3,7) or not (league=='all' or football_discovery.league_valid(league)):raise ValueError()
+        return football_discovery.schedule(d,league,min(days,(today+timedelta(days=8)-d).days),val('preview','0')=='1',ESPN_LABELS,espn_events,fixture_info)
+    if path in ('superbet/quotes','football/coupon-history'):
+        if league in open_history.FOLDERS or league==lnfa.LEAGUE:
+            fid=val('id')
+            if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
+            f=next((x for x in superbet_odds.extra_fixtures(d) if x['id']==fid and x['leagueId']==league),None)
+        else:
+            fid=int(val('id'))
+            if fid<1 or league not in superbet_odds.LEAGUES:raise ValueError()
+            if path=='superbet/quotes':
+                fixtures=[fixture_info(x) for x in day_matches(league,d.isoformat())]
+                f=next((x for x in fixtures if int(x['id'])==fid),None)
+            else:
+                f=next((fixture_info(x) for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
+        if f is None:raise DataError('Nie znaleziono potwierdzonego meczu.')
+        if path=='superbet/quotes':return superbet_odds.quotes(f,d,league)
+        n=int(val('n','10'))
+        if not 5<=n<=60:raise ValueError()
+        if not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
+        if league in open_history.FOLDERS or league==lnfa.LEAGUE:
+            data=(lnfa.history if league==lnfa.LEAGUE else open_history.history)(f,n,today=today)
+            if not superbet_odds.upcoming(f):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
+            return data
+        report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
+        if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
+        return {k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
+    if path.startswith(('hockey/','tennis/')):
+        is_tennis=path.startswith('tennis/')
+        mod=tennis if is_tennis else hockey_coupons
+        valid=tennis.league_valid if is_tennis else hockey_data.league_id_valid
+        if path.endswith('/coupon-fixtures'):
+            days=int(val('days','1'))
+            if days not in (1,3,7) or not (league=='all' or valid(league)):raise ValueError()
+            return mod.fixtures(d,league,days)
+        fid=val('id')
+        if not valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
+        if path.endswith('/coupon-quotes'):return mod.quotes(d,league,fid)
+        n=int(val('n','10'))
+        if not 5<=n<=(30 if is_tennis else 60):raise ValueError()
+        return mod.history(d,league,fid,n)
+    if path.startswith('eurobasket/'):
+        if league not in eurobasket.LEAGUES:raise ValueError()
+        if path=='eurobasket/fixtures':return eurobasket.fixtures(d,league)
+        fid=val('id')
+        if not re.fullmatch(r'eb-[EU]\d{4}-[1-9]\d{0,3}',fid):raise ValueError()
+        if path=='eurobasket/coupon-quotes':return eurobasket.quotes(d,league,fid)
+        n=int(val('n','10'))
+        if not 5<=n<=60:raise ValueError()
+        return eurobasket.analyze(d,league,fid,n)
+    if path in ('nba/coupon-quotes','nba/coupon-history'):
+        mid=val('id')
+        if not mid.isdigit():raise ValueError()
+        if path=='nba/coupon-quotes':
+            f=next((x for x in nba.fixtures(d.isoformat()) if x['id']==mid),None)
+            if not f:raise DataError('Nie znaleziono meczu NBA.')
+            return nba_coupons.quotes(f,d)
+        n=int(val('n','10'))
+        if not 5<=n<=60:raise ValueError()
+        return nba.analyze(d.isoformat(),mid,n)
+    raise ValueError()
+
+def background_dispatch(path,params):
+    # A single background worker shares the existing API concurrency limit.
+    # It never sends HTTP requests to this service or forwards credentials.
+    with API_GATE:
+        try:return scan_api(path,params)
+        except (DataError,nba.NBAError,superbet_odds.OddsError,open_history.HistoryError,hockey_data.HockeyError,tennis.TennisError,eurobasket.EuroBasketError) as e:
+            raise RuntimeError(str(e)) from None
+        except (ValueError,TypeError):
+            raise RuntimeError('Niepoprawne parametry lub mecz już niedostępny.') from None
+        except Exception as e:
+            print('Background scan provider failure: '+type(e).__name__,flush=True)
+            raise RuntimeError('Źródło danych chwilowo niedostępne.') from None
+
+def background_plan(raw):
+    if not isinstance(raw,dict):raise ValueError()
+    sport=raw.get('sport');league=raw.get('league');day=raw.get('date');days=raw.get('days');n=raw.get('n')
+    if not isinstance(league,str) or not isinstance(day,str) or type(days)!=int or type(n)!=int or days not in (1,3,7):
+        raise ValueError()
+    validators={'football':football_discovery.league_valid,'hockey':hockey_data.league_id_valid,'tennis':tennis.league_valid,
+                'nba':lambda l:l in ('nba','euroleague','eurocup')}
+    if sport not in validators or not (league=='all' or validators[sport](league)) or not 5<=n<=(30 if sport=='tennis' else 60):
+        raise ValueError()
+    d=date.fromisoformat(day);today=datetime.now(WARSAW).date()
+    if not today<=d<=today+timedelta(days=7):raise ValueError()
+    # NBA uses individual dates; other adapters retain the original requested
+    # range in the key and apply their existing seven-day limit internally.
+    if sport=='nba':days=min(days,(today+timedelta(days=8)-d).days)
+    return {'sport':sport,'league':league,'date':d.isoformat(),'days':days,'n':n}
+
+
 class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
@@ -1291,8 +1401,35 @@ class Handler(BaseHTTPRequestHandler):
             AUTH.clear_attempts(self.client_address[0])
         return valid
 
+    def background_post(self,path):
+        if REQUIRE_LOGIN and (not PASSWORD or not self.authorized()):
+            return self.send(401,'{"error":"Zaloguj się ponownie."}')
+        origin=self.headers.get('Origin');host=self.headers.get('Host','')
+        allowed={'https://'+host}
+        if host.startswith(('127.0.0.1:','localhost:')):allowed.add('http://'+host)
+        if self.headers.get('Sec-Fetch-Site')=='cross-site' or (origin and origin not in allowed):
+            return self.send(403,'{"error":"Niedozwolone żądanie."}')
+        try:
+            if self.headers.get('Content-Type','').split(';',1)[0].strip().lower()!='application/json' or self.headers.get('Transfer-Encoding'):raise ValueError()
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0<length<=4096:raise ValueError()
+            self.connection.settimeout(8)
+            body=json.loads(self.rfile.read(length))
+            if not isinstance(body,dict) or not isinstance(body.get('token'),str) or not background_scans.TOKEN.fullmatch(body['token']):raise ValueError()
+            token=body['token']
+            if path.endswith('/start'):
+                data=SCAN_JOBS.start(token,background_plan(body.get('plan')),background_dispatch)
+            else:
+                data={'cancelled':SCAN_JOBS.cancel(token)}
+            return self.send(200,json.dumps(data,ensure_ascii=False))
+        except RuntimeError as e:return self.send(429,json.dumps({'error':str(e)},ensure_ascii=False))
+        except (ValueError,TypeError,UnicodeError,OSError):return self.send(400,'{"error":"Nieprawidłowe ustawienia skanu w tle."}')
+
     def do_POST(self):
-        if urlparse(self.path).path!='/login':
+        path=urlparse(self.path).path
+        if path in ('/api/background-scan/start','/api/background-scan/cancel'):
+            return self.background_post(path)
+        if path!='/login':
             return self.send(404,'{"error":"Nie znaleziono"}')
         if not REQUIRE_LOGIN:
             self.close_connection=True
@@ -1332,7 +1469,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path=urlparse(self.path).path
-        if path.startswith('/api/'):
+        if path.startswith('/api/') and path!='/api/background-scan/status':
             if not API_GATE.acquire(timeout=8):
                 return self.send(503,json.dumps({'error':'Serwer zajęty inną analizą. Spróbuj ponownie.'},ensure_ascii=False))
             try: return self.handle_get()
@@ -1380,7 +1517,12 @@ class Handler(BaseHTTPRequestHandler):
                 )
 
             league=val('league')
-            if p.path=='/api/fixtures':
+            if p.path=='/api/background-scan/status':
+                token=val('token')
+                if not background_scans.TOKEN.fullmatch(token):raise ValueError()
+                data=SCAN_JOBS.status(token,int(val('cursor','0')))
+                if data is None:return self.send(404,'{"error":"Skan wygasł lub serwer został uruchomiony ponownie."}')
+            elif p.path=='/api/fixtures':
                 d=date.fromisoformat(val('date')).isoformat()
                 data=[fixture_info(f) for f in day_matches(league,d)]
             elif p.path=='/api/football/schedule':
@@ -1421,136 +1563,40 @@ class Handler(BaseHTTPRequestHandler):
                         except (TypeError,KeyError,AttributeError,ValueError): pass
             elif p.path=='/api/superbet/status':
                 data={'configured':superbet_odds.configured(),'provider':superbet_odds.PROVIDER,'bookmaker':'Superbet PL','requiresKey':False}
-            elif p.path=='/api/superbet/quotes':
-                day=date.fromisoformat(val('date')); today=datetime.now(WARSAW).date()
-                if not today<=day<=today+timedelta(days=7):raise ValueError()
-                if league in open_history.FOLDERS or league==lnfa.LEAGUE:
-                    fid=val('id')
-                    if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
-                    f=next((x for x in superbet_odds.extra_fixtures(day) if x['id']==fid and x['leagueId']==league),None)
-                    if f is None:raise DataError('Brak potwierdzonego meczu przed rozpoczęciem w Superbet.')
-                else:
-                    fid=int(val('id'))
-                    if fid<1 or league not in superbet_odds.LEAGUES:raise ValueError()
-                    fixtures=[fixture_info(f) for f in day_matches(league,day.isoformat())]
-                    f=next((x for x in fixtures if int(x['id'])==fid),None)
-                    if f is None:raise DataError('Nie znaleziono meczu w terminarzu ESPN.')
-                data=superbet_odds.quotes(f,day,league)
+            elif p.path[5:] in SCAN_PATHS:
+                data=scan_api(p.path[5:],{k:v[0] for k,v in q.items()})
             elif p.path=='/api/football/scanner-day':
                 d=date.fromisoformat(val('date'))
                 today=datetime.now(WARSAW).date()
                 if not today<=d<=today+timedelta(days=7) or league not in scanner_backup.LEAGUES:raise ValueError()
                 data=scanner_backup.scan_day(d,league,today)
-            elif p.path=='/api/football/coupon-fixtures':
-                d=date.fromisoformat(val('date'))
-                today=datetime.now(WARSAW).date()
-                days=int(val('days','1'))
-                if not today<=d<=today+timedelta(days=7) or days not in (1,3,7) or not (league=='all' or football_discovery.league_valid(league)):raise ValueError()
-                days=min(days,(today+timedelta(days=8)-d).days)
-                data=football_discovery.schedule(d,league,days,val('preview','0')=='1',ESPN_LABELS,espn_events,fixture_info)
-            elif p.path=='/api/football/coupon-history':
-                d=date.fromisoformat(val('date')); n=int(val('n','10'))
-                today=datetime.now(WARSAW).date()
-                if not today<=d<=today+timedelta(days=7) or not 5<=n<=60:raise ValueError()
-                if league in open_history.FOLDERS or league==lnfa.LEAGUE:
-                    fid=val('id')
-                    if not re.fullmatch(r'sb-[1-9]\d*',fid):raise ValueError()
-                    f=next((x for x in superbet_odds.extra_fixtures(d) if x['id']==fid and x['leagueId']==league),None)
-                    if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
-                    data=(lnfa.history if league==lnfa.LEAGUE else open_history.history)(f,n,today=today)
-                    if not superbet_odds.upcoming(f):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
-                else:
-                    fid=int(val('id'))
-                    if fid<1 or league not in superbet_odds.LEAGUES:raise ValueError()
-                    f=next((fixture_info(x) for x in day_matches(league,d.isoformat()) if x['fixture']['id']==fid),None)
-                    if not f or not superbet_odds.upcoming(f):raise DataError('Mecz nie jest dostępny przed rozpoczęciem.')
-                    report=espn_analyze(league,fid,d.isoformat(),n,n,'all','all',history_days=730 if n>35 else 365)
-                    if not superbet_odds.upcoming(report['fixture']):raise DataError('Mecz nie jest już dostępny przed rozpoczęciem.')
-                    data={k:report[k] for k in ('fixture','historyH','historyA','players','warnings','provider')}
-            elif p.path in ('/api/hockey/coupon-fixtures','/api/hockey/coupon-quotes','/api/hockey/coupon-history','/api/hockey/coupon-result'):
-                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date()
-                if p.path=='/api/hockey/coupon-fixtures':
-                    if not today<=d<=today+timedelta(days=7) or not (league=='all' or hockey_data.league_id_valid(league)):raise ValueError()
-                    days=int(val('days','1'))
-                    if days not in (1,3,7):raise ValueError()
-                    data=hockey_coupons.fixtures(d,league,days)
-                else:
-                    fid=val('id')
-                    if not hockey_data.league_id_valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
-                    if p.path=='/api/hockey/coupon-result':
-                        if not today-timedelta(days=365)<=d<=today:raise ValueError()
-                        # Past public offers can disappear. The local audit supplies its
-                        # recorded teams and start time; only a unique independent result settles it.
-                        home,away,hi,ai=val('home'),val('away'),val('homeId'),val('awayId')
-                        try:
-                            data=hockey_coupons.result(d,league,fid)
-                        except (hockey_data.HockeyError,superbet_odds.OddsError):
-                            kickoff=float(val('kickoff','0'))
-                            if not (math.isfinite(kickoff) and 0<kickoff<time.time() and datetime.fromtimestamp(kickoff,WARSAW).date()==d and 0<len(home)<=120 and 0<len(away)<=120 and hi.isdigit() and ai.isdigit() and hi!=ai):raise ValueError()
-                            data=hockey_data.result({'id':fid,'leagueId':league,'date':d.isoformat(),'kickoff':kickoff,'home':home,'away':away,'homeId':hi,'awayId':ai})
-                    else:
-                        if not today<=d<=today+timedelta(days=7):raise ValueError()
-                        if p.path=='/api/hockey/coupon-quotes':data=hockey_coupons.quotes(d,league,fid)
-                        else:
-                            n=int(val('n','10'))
-                            if not 5<=n<=60:raise ValueError()
-                            data=hockey_coupons.history(d,league,fid,n)
-            elif p.path in ('/api/tennis/coupon-fixtures','/api/tennis/coupon-quotes','/api/tennis/coupon-history','/api/tennis/coupon-result'):
-                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date()
-                if p.path=='/api/tennis/coupon-fixtures':
-                    days=int(val('days','1'))
-                    if not today<=d<=today+timedelta(days=7) or days not in (1,3,7) or not (league=='all' or tennis.league_valid(league)):raise ValueError()
-                    data=tennis.fixtures(d,league,days)
-                else:
-                    fid=val('id')
-                    if not tennis.league_valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
-                    if p.path=='/api/tennis/coupon-result':
-                        home,away,hi,ai=val('home'),val('away'),val('homeId'),val('awayId')
-                        kickoff=float(val('kickoff','0'))
-                        if not (today-timedelta(days=365)<=d<=today and math.isfinite(kickoff) and 0<kickoff<time.time() and datetime.fromtimestamp(kickoff,WARSAW).date()==d and 0<len(home)<=120 and 0<len(away)<=120 and hi.isdigit() and ai.isdigit() and hi!=ai):raise ValueError()
-                        data=tennis.result(d,league,fid,home,away,hi,ai,kickoff)
-                    else:
-                        if not today<=d<=today+timedelta(days=7):raise ValueError()
-                        if p.path=='/api/tennis/coupon-quotes':data=tennis.quotes(d,league,fid)
-                        else:
-                            n=int(val('n','10'))
-                            if not 5<=n<=30:raise ValueError()
-                            data=tennis.history(d,league,fid,n)
-            elif p.path in ('/api/eurobasket/fixtures','/api/eurobasket/coupon-quotes','/api/eurobasket/coupon-history','/api/eurobasket/coupon-result'):
-                d=date.fromisoformat(val('date')); league=val('league'); today=datetime.now(WARSAW).date()
-                if league not in eurobasket.LEAGUES:raise ValueError()
-                if p.path=='/api/eurobasket/coupon-result':
-                    if not today-timedelta(days=365)<=d<=today:raise ValueError()
-                elif not today<=d<=today+timedelta(days=7):raise ValueError()
-                if p.path=='/api/eurobasket/fixtures':data=eurobasket.fixtures(d,league)
-                else:
-                    mid=val('id')
-                    if not re.fullmatch(r'eb-[EU]\d{4}-[1-9]\d{0,3}',mid):raise ValueError()
-                    if p.path=='/api/eurobasket/coupon-quotes':data=eurobasket.quotes(d,league,mid)
-                    elif p.path=='/api/eurobasket/coupon-result':data=eurobasket.result(d,league,mid)
-                    else:
-                        n=int(val('n','10'))
-                        if not 5<=n<=60:raise ValueError()
-                        data=eurobasket.analyze(d,league,mid,n)
-            elif p.path=='/api/nba/fixtures':
-                data={'matches':nba.fixtures(date.fromisoformat(val('date')).isoformat()),'provider':'ESPN'}
-            elif p.path=='/api/nba/coupon-quotes':
-                d=date.fromisoformat(val('date'));mid=val('id')
-                today=datetime.now(WARSAW).date()
-                if not mid.isdigit() or not today<=d<=today+timedelta(days=7):raise ValueError()
-                f=next((x for x in nba.fixtures(d.isoformat()) if x['id']==mid),None)
-                if not f:raise DataError('Nie znaleziono meczu NBA.')
-                data=nba_coupons.quotes(f,d)
+            elif p.path=='/api/hockey/coupon-result':
+                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date();fid=val('id')
+                if not hockey_data.league_id_valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid) or not today-timedelta(days=365)<=d<=today:raise ValueError()
+                home,away,hi,ai=val('home'),val('away'),val('homeId'),val('awayId')
+                try:
+                    data=hockey_coupons.result(d,league,fid)
+                except (hockey_data.HockeyError,superbet_odds.OddsError):
+                    kickoff=float(val('kickoff','0'))
+                    if not (math.isfinite(kickoff) and 0<kickoff<time.time() and datetime.fromtimestamp(kickoff,WARSAW).date()==d and 0<len(home)<=120 and 0<len(away)<=120 and hi.isdigit() and ai.isdigit() and hi!=ai):raise ValueError()
+                    data=hockey_data.result({'id':fid,'leagueId':league,'date':d.isoformat(),'kickoff':kickoff,'home':home,'away':away,'homeId':hi,'awayId':ai})
+            elif p.path=='/api/tennis/coupon-result':
+                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date();fid=val('id')
+                if not tennis.league_valid(league) or not re.fullmatch(r'sb-[1-9]\d{0,14}',fid):raise ValueError()
+                home,away,hi,ai=val('home'),val('away'),val('homeId'),val('awayId')
+                kickoff=float(val('kickoff','0'))
+                if not (today-timedelta(days=365)<=d<=today and math.isfinite(kickoff) and 0<kickoff<time.time() and datetime.fromtimestamp(kickoff,WARSAW).date()==d and 0<len(home)<=120 and 0<len(away)<=120 and hi.isdigit() and ai.isdigit() and hi!=ai):raise ValueError()
+                data=tennis.result(d,league,fid,home,away,hi,ai,kickoff)
+            elif p.path=='/api/eurobasket/coupon-result':
+                d=date.fromisoformat(val('date'));today=datetime.now(WARSAW).date();mid=val('id')
+                if league not in eurobasket.LEAGUES or not re.fullmatch(r'eb-[EU]\d{4}-[1-9]\d{0,3}',mid) or not today-timedelta(days=365)<=d<=today:raise ValueError()
+                data=eurobasket.result(d,league,mid)
             elif p.path=='/api/nba/history':
                 data=nba.history(date.fromisoformat(val('date')).isoformat(),int(val('days','90')))
             elif p.path=='/api/nba/coupon-result':
                 d=date.fromisoformat(val('date')); mid=val('id'); today=datetime.now(WARSAW).date()
                 if not mid.isdigit() or not today-timedelta(days=365)<=d<=today: raise ValueError()
                 data=nba.coupon_result(d.isoformat(),mid)
-            elif p.path=='/api/nba/coupon-history':
-                d=date.fromisoformat(val('date')); mid=val('id'); n=int(val('n','10'));today=datetime.now(WARSAW).date()
-                if not mid.isdigit() or not 5<=n<=60 or not today<=d<=today+timedelta(days=7): raise ValueError()
-                data=nba.analyze(d.isoformat(),mid,n)
             elif p.path=='/api/nba/analysis':
                 n=int(val('n','10')); mid=val('id')
                 if not 5<=n<=30 or not mid.isdigit(): raise ValueError()
