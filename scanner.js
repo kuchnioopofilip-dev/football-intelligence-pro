@@ -49,7 +49,7 @@ let scanCoverage={};
 let scanToken=0,scanBusy=false,scanRows=[],scanContext=null,scanErrors=[],scanSkipped=0,scanMissing=0,scanScheduled=0;
 const scanToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const scanUI=$('scanner');
-const scanGroupStyle=document.createElement('style');scanGroupStyle.textContent=`.scan-offer-filter{display:flex;align-items:center;gap:10px;font-weight:650;margin-top:12px}.scan-offer-filter input{width:18px;height:18px;min-height:0;flex:0 0 18px;accent-color:#87f1b4}#scanResults .scan-offer-price{display:block;color:#9ef2ce;font-size:12px;margin-top:4px}#scanResults .scan-match-group{margin:18px 0;padding-top:14px;border-top:1px solid var(--line)}#scanResults .scan-match-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 10px}#scanResults .scan-match-head h4{font-size:16px;margin:0 0 3px;color:var(--text);font-weight:760}#scanResults .scan-match-head .scan-match-count{white-space:nowrap;color:var(--green);font-size:12px;font-weight:650}#scanResults .scan-match-table td:first-child{min-width:185px;white-space:normal}#scanResults .scan-match-table td:nth-child(3){color:inherit;font-weight:inherit}#scanResults .scan-match-table td.scan-chance{color:#9ef2ce;font-weight:800}#scanResults .scan-match-table .scan-player-name{display:block;color:var(--muted);font-size:11px;line-height:1.45;margin-bottom:3px}#scanResults .scan-match-table .scan-event{font-weight:620}#scanResults .scan-match-table th:nth-child(2){min-width:76px}`;document.head.append(scanGroupStyle);
+const scanGroupStyle=document.createElement('style');scanGroupStyle.textContent=`#scanResults .scan-availability{margin:0 0 12px;padding:9px 12px;font-size:13px;border:1px solid var(--line);border-radius:10px}#scanResults .scan-availability summary{cursor:pointer;font-weight:650}#scanResults .scan-availability p{margin:7px 0;overflow-wrap:anywhere}.scan-offer-filter{display:flex;align-items:center;gap:10px;font-weight:650;margin-top:12px}.scan-offer-filter input{width:18px;height:18px;min-height:0;flex:0 0 18px;accent-color:#87f1b4}#scanResults .scan-offer-price{display:block;color:#9ef2ce;font-size:12px;margin-top:4px}#scanResults .scan-match-group{margin:18px 0;padding-top:14px;border-top:1px solid var(--line)}#scanResults .scan-match-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 10px}#scanResults .scan-match-head h4{font-size:16px;margin:0 0 3px;color:var(--text);font-weight:760}#scanResults .scan-match-head .scan-match-count{white-space:nowrap;color:var(--green);font-size:12px;font-weight:650}#scanResults .scan-match-table td:first-child{min-width:185px;white-space:normal}#scanResults .scan-match-table td:nth-child(3){color:inherit;font-weight:inherit}#scanResults .scan-match-table td.scan-chance{color:#9ef2ce;font-weight:800}#scanResults .scan-match-table .scan-player-name{display:block;color:var(--muted);font-size:11px;line-height:1.45;margin-bottom:3px}#scanResults .scan-match-table .scan-event{font-weight:620}#scanResults .scan-match-table th:nth-child(2){min-width:76px}`;document.head.append(scanGroupStyle);
 scanUI.innerHTML='<div class="card"><h2>Skaner dnia</h2><p class="muted">Wybierz statystykę lub ranking i minimalne prawdopodobieństwo. Wszystkie pasujące zdarzenia są pogrupowane według meczu, od najwyższej do najniższej wartości. Tylko przyszłe spotkania; Prognozy modelowe z ESPN lub potwierdzonej historii ligowej (Algieria: open-matchday i LNFA); domyślnie pokazujemy wyłącznie zdarzenia potwierdzone w publicznej ofercie Superbet.</p><div class="grid"><div><label>Tryb</label><select id="scanMode"></select></div><div><label>Data</label><input id="scanDate" type="date"></div><div><label>Liga</label><select id="scanLeague"><option value="all">Wszystkie ligi</option></select></div><div><label>Statystyka / ranking zdarzenia</label><select id="scanMarket"></select></div><div id="scanExactScoreBox" hidden><label for="scanExactScore">Szukany dokładny wynik (gospodarze : goście)</label><select id="scanExactScore"></select></div><div><label>Minimum prawdopodobieństwa (%)</label><input id="scanMin" type="number" min="0" max="100" step="1" value="80"></div><div><label>Minimum obserwacji</label><select id="scanSample"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div><div id="scanRosterBox"><label>Zakres zawodników</label><select id="scanRoster"><option value="known">Kadra lub skład potwierdzony</option><option value="all">Także zawodnicy z historii</option><option value="starters">Tylko pierwszy skład ESPN</option></select></div></div><label class="scan-offer-filter"><input id="sbOnlyOffer" type="checkbox" checked> Tylko zdarzenia dostępne w Superbet</label><p class="muted" id="scanOfferHint">Sprawdzamy konkretny mecz, statystykę, linię i kierunek. Odznacz, aby zobaczyć pełne prognozy modelu bez weryfikacji oferty.</p><p id="scanRankHint" class="muted" hidden>Ranking: domyślnie próg 0%. Mecze są sortowane według najwyższej szansy; przy wszystkich dokładnych wynikach każdy mecz zawiera wyniki od największej do najmniejszej szansy.</p><div class="actions"><button id="scanStart" class="primary">Skanuj dzień</button><button id="scanStop" disabled>Przerwij</button></div><p id="scanStatus" class="muted" role="status">Ustaw filtry i uruchom skaner.</p><progress id="scanProgress" max="1" value="0" style="width:100%;display:none"></progress></div><div class="card scan-filter-card" id="scanResultFilters" hidden><div class="scan-filter-controls"><div><label for="scanQuery">Szukaj w wynikach</label><input id="scanQuery" type="search" placeholder="Mecz, zawodnik, zdarzenie…"></div><div><label for="scanSort">Sortuj mecze</label><select id="scanSort"><option value="probability">Najwyższa szansa</option><option value="time">Godzina rozpoczęcia</option><option value="name">Alfabetycznie</option></select></div><button id="scanExportCsv" type="button" disabled>Eksport CSV</button></div></div><div id="scanResults"></div>';
 for(const {i,j} of scanScoreOutcomes){const score=i+':'+j;$('scanExactScore').add(new Option(score,score));}
 $('scanExactScore').value='1:1';
@@ -106,6 +106,17 @@ function scannerConfig(){
 function scanDescribe(c){return c.rank?'Ranking — '+c.rank.label:c.name+' — automatyczny dobór linii i zdarzeń';}
 function scanNeedsDetail(c){return c.markets.some(m=>m[0].startsWith('player:')||scannerAdvanced.has(m[0]));}
 function scanNeedsHalves(c){return c.markets.some(m=>scannerHalfMarkets.has(m[0]));}
+function scanGoalMarket(k){return ['1x2','btts','goals','score'].includes(k)||scannerHalfMarkets.has(k);}
+function scanNeedsAvailability(c){return c.markets.some(m=>scanGoalMarket(m[0]));}
+function scanAvailabilitySummary(d,m){
+    const r=m.availability;
+    if(!r)return {label:'Brak potwierdzonych danych o absencjach',reason:Object.hasOwn(scannerBackupLeagues,d.fixture.leagueId)?'Źródło zapasowe nie udostępnia zweryfikowanych absencji.':d.fixture.kickoff-Date.now()/1000>36*3600?'Raport dostępności jest sprawdzany od 36 godzin przed meczem.':'Raport dostępności niedostępny; model bazowy.'};
+    const available=!!r.baseline&&(r.teams||[]).some(t=>t.reportAvailable||t.lineupAvailable||(t.entries||[]).some(e=>e.matchSpecific));
+    const label=r.applied?(r.partial?'Absencje / składy: korekta częściowa':'Absencje / składy: korekta uwzględniona'):available?'Dane dostępności: bez dodatkowej korekty':'Brak potwierdzonych danych o absencjach';
+    return {label,reason:r.reason,teams:(r.baseline?r.teams||[]:[]).map(t=>({name:t.name,reportAvailable:t.reportAvailable,lineupAvailable:t.lineupAvailable,entries:(t.entries||[]).filter(e=>e.status||Number.isFinite(e.delta)&&e.delta!==0).map(e=>({name:e.name,status:e.status,lineupStatus:e.lineupStatus,limitation:e.limitation,delta:e.delta}))})),baseline:r.applied?r.baseline:null,after:r.applied?{home:m.home,draw:m.draw,away:m.away}:null};
+}
+function scanSameFixture(a,b){return a&&b&&['id','leagueId','homeId','awayId','kickoff','date'].every(k=>a[k]!=null&&b[k]!=null&&String(a[k])===String(b[k]));}
+function scanSameHistory(a,b){return ['historyH','historyA'].every(k=>Array.isArray(a?.[k])&&Array.isArray(b?.[k])&&a[k].length===b[k].length&&a[k].every((r,i)=>String(r.id)===String(b[k][i].id)&&r.venue===b[k][i].venue&&r.own?.Goals===b[k][i].own?.Goals&&r.opp?.Goals===b[k][i].opp?.Goals));}
 function scanHalfSample(d){
     const count=rows=>(rows||[]).filter(r=>['Goals 1H','Goals 2H'].every(k=>Number.isFinite(r.own?.[k])&&Number.isFinite(r.opp?.[k]))).length;
     return Math.min(count(d?.historyH),count(d?.historyA));
@@ -115,14 +126,20 @@ async function scanLoadMatch(c,item,league,detailed){
     const params={date:c.date,league,id:item.fixture.id,nh:10,na:10,vh:'all',va:'all'};
     if(detailed)return callApi('analysis',params);
     const compact=item.data;
-    if(!scanNeedsHalves(c)||scanHalfSample(compact)>=10)return compact;
-    // Keep fast scoreboard history when possible. For half markets, fill missing
-    // period scores with verified summaries, without requesting player statistics.
+    const halves=scanNeedsHalves(c)&&scanHalfSample(compact)<10;
+    const availability=scanNeedsAvailability(c)&&item.fixture.kickoff-Date.now()/1000<=36*3600;
+    if(!halves&&!availability)return compact;
+    // Per fixture, not per league: keep showing results as the verified
+    // availability comes in. Only request historical player boxes when useful.
     try{
-        const enriched=await callApi('analysis',{...params,halves:'1'});
-        return enriched&&scanHalfSample(enriched)>=scanHalfSample(compact)?enriched:compact;
+        const enriched=await callApi('analysis',{...params,...(halves?{halves:'1'}:{compact:'1'}),availability:availability?'1':'0'});
+        if(!scanSameFixture(item.fixture,enriched?.fixture))throw Error('Niezgodna tożsamość analizy meczu.');
+        if(!compact||!halves||scanHalfSample(enriched)>=scanHalfSample(compact))return enriched;
+        // Never attach an availability report to a different history sample.
+        if(scanSameHistory(compact,enriched))return {...compact,players:enriched.players,generatedAt:enriched.generatedAt};
+        return compact;
     }catch(e){
-        if(compact&&scanHalfSample(compact)>=3)return compact;
+        if(compact&&(!halves||scanHalfSample(compact)>=3))return {...compact,players:{availability:{source:'ESPN',available:false,reason:'Nie udało się potwierdzić raportu dostępności; zachowano model bazowy.'}}};
         throw e;
     }
 }
@@ -153,7 +170,9 @@ function scanEntries(markets,d,m,rank=null){
     const halves=()=>{if(!halfAttempted){halfAttempted=true;half=renderHalves(d,m,8,false);}return half;};
     function put(event,p,sample,model,extra={}){if(Number.isFinite(p)&&Number.isFinite(sample)&&sample>=3)out.push({event,p:Math.max(0,Math.min(1,p)),n:sample,model:Object.hasOwn(scannerBackupLeagues,d.fixture?.leagueId)&&!model.includes(d.provider)?model+' · '+d.provider+' (bez backtestu)':model,...extra});}
     function binary(k,name,lines,over,sample,model){for(const l of lines){const p=over(l);if(Number.isFinite(p)){const label=l.toLocaleString('pl-PL');put(name+' — powyżej '+label,p,sample,model,{lineMarket:k,line:l,direction:'over'});put(name+' — poniżej '+label,1-p,sample,model,{lineMarket:k,line:l,direction:'under'});}}}
+    let start=0,availabilitySummary;
     for(const [k,name,type,choices] of markets){
+        start=out.length;
         if(k.startsWith('player:'))continue;
         try{
             if(k==='1x2'){for(const [v,p] of Object.entries({'1':m.home,'X':m.draw,'2':m.away}))put(name+' — '+v,p,n,goalModel);}
@@ -191,6 +210,7 @@ function scanEntries(markets,d,m,rank=null){
                 else if(k==='goals1'||k==='goals2')binary(k,name,scannerLines[k],l=>h.probs[(k==='goals1'?'h1over':'h2over')+Math.floor(l)],sample,model);
             }
         }catch(e){/* Missing data in one market must not hide valid predictions in another. */}
+        if(scanGoalMarket(k))for(let i=start;i<out.length;i++)out[i].availability=availabilitySummary||(availabilitySummary=scanAvailabilitySummary(d,m));
     }
     return out;
 }
@@ -313,6 +333,18 @@ function scanRender(){
         const count=document.createElement('span');count.className='scan-match-count';count.textContent=g.rows.length+' '+(g.rows.length===1?'zdarzenie':g.rows.length%10>=2&&g.rows.length%10<=4&&!(g.rows.length%100>=12&&g.rows.length%100<=14)?'zdarzenia':'zdarzeń');tools.append(count);
         if(!Object.hasOwn(scannerBackupLeagues,f.leagueId)){const open=document.createElement('button');open.type='button';open.textContent='Otwórz analizę';open.onclick=()=>typeof fiOpenMatch==='function'&&fiOpenMatch({...f,date:f.date||scanContext.date},g.rows[0].league||f.leagueId);tools.append(open);}
         heading.append(info,tools);block.append(heading);
+        const av=g.rows.find(r=>r.availability)?.availability;
+        if(av){
+            const details=document.createElement('details');details.className='scan-availability';const title=document.createElement('summary');title.textContent=av.label;details.append(title);
+            const add=text=>{const p=document.createElement('p');p.className='muted';p.textContent=text;details.append(p);};
+            add((av.reason||'')+' Dotyczy prognoz bramkowych, nie historycznego pokrycia.');
+            if(av.baseline&&av.after)add('1X2 przed → po: '+['home','draw','away'].map((k,i)=>['1','X','2'][i]+': '+pct(av.baseline[k])+' → '+pct(av.after[k])).join(' · '));
+            for(const t of av.teams||[]){
+                add((t.name||'Drużyna')+' · '+(t.lineupAvailable?'Opublikowany skład':'Skład niepotwierdzony')+' · '+(t.reportAvailable?'Raport absencji dostępny':'Raport absencji niepotwierdzony'));
+                for(const e of t.entries||[])add(e.name+' · '+[typeof faStatus!=='undefined'?(faStatus[e.status]||e.status):e.status,e.lineupStatus,Number.isFinite(e.delta)?e.delta===0?'Bez dodatkowego wpływu':e.delta<0?'Osłabienie':'Wzmocnienie':e.limitation||'Wpływ nieoszacowany'].filter(Boolean).join(' · '));
+            }
+            block.append(details);
+        }
         const table=document.createElement('table'),wrap=document.createElement('div');table.className='scan-match-table';wrap.className='tablewrap';wrap.append(table);block.append(wrap);
         const head=document.createElement('tr');for(const label of ['Zdarzenie','Szansa','Próba','Historycznie','Model']){const th=document.createElement('th');th.textContent=label;th.scope='col';head.append(th);}table.append(head);
         for(const r of g.rows){

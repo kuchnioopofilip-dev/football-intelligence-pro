@@ -49,4 +49,40 @@ class AvailabilityTest(unittest.TestCase):
         r=fa.build_report('eng.1',f,[],[],{},data,{},lambda l,e,team:payload(team,[entry(1)] if team=='11' else []),now=NOW)
         x=r['teams'][0]['entries']
         self.assertEqual(len(x),1);self.assertEqual(x[0]['status'],'Suspended');self.assertTrue(x[0]['matchSpecific'])
+    def test_scanner_lazy_history_and_identity(self):
+        kick=NOW+3600
+        def match(mid,h=11,a=22,at=kick,final=False):
+            return {'fixture':{'id':mid,'timestamp':at,'status':{'name':'STATUS_FINAL' if final else 'STATUS_SCHEDULED','short':'FT' if final else 'NS'}},
+                    'teams':{'home':{'id':h,'name':'Home'},'away':{'id':a,'name':'Away'}},'league':{'id':'eng.1'},'goals':{'home':2,'away':1} if final else {'home':None,'away':None}}
+        f=match(123)
+        H=[match(i,a=30,at=NOW-i*86400,final=True) for i in range(1,11)]
+        A=[match(i,h=31,at=NOW-(i-10)*86400,final=True) for i in range(11,21)]
+        by_id={m['fixture']['id']:m for m in [f]+H+A}
+        calls=[]
+        def source(league,endpoint,**args):
+            calls.append((endpoint,args))
+            if endpoint=='injuries':return payload(args['team'],[entry(1)] if args['team']=='11' and injured else [])
+            mid=args['event'];m=by_id[mid];final=mid!=123
+            c={'id':str(mid if mid!=10 else 999),'date':ts(m['fixture']['timestamp']),
+               'status':{'type':{'name':'STATUS_FINAL' if final else 'STATUS_SCHEDULED','state':'post' if final else 'pre','completed':final}},
+               'competitors':[{'homeAway':side,'team':{'id':str(m['teams'][side]['id'])},'score':m['goals'][side]} for side in ('home','away')]}
+            roster=[{'team':{'id':'11'},'roster':[{'athlete':player(i),'starter':True,'position':{'name':'Forward'},'stats':[{'name':'minutes','value':90}]} for i in range(1,12)]}] if final else []
+            return {'header':{'competitions':[c]},'rosters':roster}
+        with patch.object(server.time,'time',return_value=NOW),patch.object(server,'espn',side_effect=source):
+            injured=False
+            r=server.scanner_availability('eng.1',f,H,A)
+            self.assertTrue(r['availability']['available'])
+            self.assertEqual([a['event'] for e,a in calls if e=='summary'],[123])
+            calls.clear();injured=True
+            r=server.scanner_availability('eng.1',f,H,A)
+            self.assertEqual({a['event'] for e,a in calls if e=='summary'},set(range(1,11))|{123})
+            self.assertEqual(len(r['teams'][0]['players']),1)
+            p=r['teams'][0]['players'][0]
+            self.assertEqual(p['id'],'1')
+            self.assertEqual(len(p['history']),9)
+            self.assertIsNone(r['availability']['teams'][0]['history'][-1]['starters'])
+        with patch.object(server.time,'time',return_value=kick+1),patch.object(server,'espn') as fetch:
+            self.assertFalse(server.scanner_availability('eng.1',f,H,A)['availability']['available'])
+            fetch.assert_not_called()
+
 if __name__=='__main__':unittest.main()

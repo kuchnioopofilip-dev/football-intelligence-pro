@@ -678,6 +678,59 @@ def build_player_report(league,f,H,A,player_matches,include_availability=False):
     return result
 
 
+def scanner_availability(league,f,H,A):
+    """Fetch only availability and the verified starting-XI history needed by
+    the goal model. Avoid all player-roster/count/referee queries in fast scans."""
+    unavailable=lambda reason: {'teams':[],'availability':{'source':'ESPN','available':False,'reason':reason}}
+    now=time.time()
+    if not now<f['fixture']['timestamp']<=now+football_availability.HORIZON or f['fixture']['status'].get('name') not in football_availability.PRE:
+        return unavailable('Raport dostępności tylko przed meczem w ciągu 36 godzin.')
+    target_data=None; target={}
+    try:
+        data=espn(league,'summary',event=f['fixture']['id'])
+        if football_availability.summary_pre(data,f,f['fixture']['timestamp']):
+            target_data=data
+            target=summary_players(data)
+    except (DataError,TypeError,AttributeError,KeyError,ValueError):pass
+    try:
+        report=football_availability.build_report(league,f,H,A,{},target_data,target,espn)
+        # No verified absence or published XI => no need for historical player boxes.
+        candidates={}
+        histories={'home':H,'away':A}
+        for t in report.get('teams',[]):
+            if t['lineup'] or any(e['id'] and e['weight'] is not None for e in t['entries']):
+                for m in histories[t['side']]:
+                    candidates[m['fixture']['id']]=m
+        def fetch(m):
+            mid=m['fixture']['id']
+            try:
+                data=espn(m['league']['id'],'summary',event=mid)
+                if summary_matches(data,m):return mid,summary_players(data)
+            except (DataError,TypeError,AttributeError,KeyError,ValueError):pass
+            return mid,{}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            boxes=dict(pool.map(fetch,candidates.values()))
+        teams=[]
+        for t in report.get('teams',[]):
+            tid=t['id']; catalog={}
+            for m,hs in zip(histories[t['side']],t['history']):
+                mid=m['fixture']['id']
+                box=boxes.get(mid,{}).get(tid,{}) if mid in candidates else {}
+                hs['starters']=football_availability.complete_xi(box)
+                if not hs['starters']:continue
+                for aid in hs['starters']:
+                    player=box[aid]
+                    if not t['lineup'] and not any(e['id']==aid for e in t['entries']):continue
+                    p=catalog.setdefault(aid,{'id':aid,'name':player['name'],'position':player['position'],'history':[]})
+                    p['history'].append({'id':mid,'starter':True,'position':player['position'],'stats':player['stats']})
+            teams.append({'id':tid,'side':t['side'],'players':list(catalog.values())})
+        return {'teams':teams,'availability':report}
+    except Exception as e:
+        print('Scanner availability: '+type(e).__name__,flush=True)
+        return unavailable('Nie udało się potwierdzić danych dostępności.')
+
+
+
 def model_history_rows(past):
     return [{'id':m['fixture']['id'],'t':m['fixture']['timestamp'],'h':str(m['teams']['home']['id']),'a':str(m['teams']['away']['id']),'hg':m['goals']['home'],'ag':m['goals']['away'],'competition':m['league']['id'],'ht':[m['halves']['home'][0],m['halves']['away'][0]] if set(m.get('halves',{}))=={'home','away'} else None} for m in sorted(past,key=lambda x:(x['fixture']['timestamp'],x['fixture']['id'])) if type(m['goals']['home']) is int and type(m['goals']['away']) is int and min(m['goals']['home'],m['goals']['away'])>=0]
 
@@ -851,7 +904,7 @@ def confirmed_summary_halves(data,match,timeline=None):
     if any(hs!=derived[side] for source in (existing,confirmed) for side,hs in source.items() if side in derived): return confirmed
     return derived
 
-def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365,include_availability=False):
+def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365,include_availability=False,compact_only=False):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
     cutoff=min(f['fixture']['timestamp'],int(time.time()))
@@ -884,11 +937,12 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365,i
     if league in CUP_HISTORY:
         warnings.append('Historia pucharowa uzupełniona innymi rozgrywkami ESPN. Gospodarze: '+', '.join(sorted({m['league']['name'] for m in H}))+'. Goście: '+', '.join(sorted({m['league']['name'] for m in A}))+'. Średnia odniesienia: '+ESPN_LEAGUES[baseline][1]+'.')
     h2h=sorted([m for m in past if {m['teams']['home']['id'],m['teams']['away']['id']}=={h,a}],key=lambda m:m['fixture']['timestamp'],reverse=True)[:10]
-    selected={m['fixture']['id']:m for m in H+A+([] if halves_only else h2h)}
+    selected={m['fixture']['id']:m for m in H+A+([] if halves_only or compact_only else h2h)}
     officials={};timelines={}
     ids=list(selected)
     halves={mid:dict(m.get('halves',{})) for mid,m in selected.items()}
-    if halves_only: ids=[mid for mid in ids if set(halves[mid])!={'home','away'}]
+    if compact_only: ids=[]
+    elif halves_only: ids=[mid for mid in ids if set(halves[mid])!={'home','away'}]
     def fetch(mid):
         try:
             data=espn(selected[mid]['league']['id'],'summary',event=mid)
@@ -924,13 +978,16 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365,i
             result.append({'date':fixture_info(m)['date'],'opponent':m['teams'][opp]['name'],'competition':m['league']['name'],'id':m['fixture']['id'],'playerBoxComplete':bool(player_matches.get(m['fixture']['id'],{}).get(str(team))),'kickoff':m['fixture']['timestamp'],'goalTimeline':[{**g,'side':'own' if g['side']==side else 'opp'} for g in timelines[m['fixture']['id']]] if timelines.get(m['fixture']['id']) is not None else None,'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     eh=expanded(H,h); ea=expanded(A,a)
-    if halves_only:
+    if halves_only or compact_only:
         league_halves=[m['halves'] for m in base_past if set(m.get('halves',{}))=={'home','away'}]
         league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
-        return {'fixture':fixture_info(f),'strengthHistory':model_history_rows(past),'historyH':eh,'historyA':ea,
+        result={'fixture':fixture_info(f),'strengthHistory':model_history_rows(past),'historyH':eh,'historyA':ea,
             'halfLeague':{'n':len(league_halves),'sides':league_split},'h':[row(m,h,{}) for m in H],'a':[row(m,a,{}) for m in A],
             'baseH':sum(m['goals']['home'] for m in base_past)/len(base_past),'baseA':sum(m['goals']['away'] for m in base_past)/len(base_past),
             'leagueN':len(base_past),'baselineName':ESPN_LEAGUES[baseline][1],'warnings':list(dict.fromkeys(warnings))}
+        if include_availability:result['players']=scanner_availability(league,f,H,A)
+        result['generatedAt']=int(time.time())
+        return result
     keys=sorted({k for x in eh+ea for side in ('own','opp') for k in x[side]})
     extra=[]
     for k in keys:
@@ -995,7 +1052,7 @@ def archive_day(league,day,with_predictions=True):
             for bucket,s in [(own,side),(other,opp)]:
                 if s in m.get('halves',{}):
                     bucket['Goals 1H'],bucket['Goals 2H']=m['halves'][s]
-            result.append({'id':m['fixture']['id'],'opponentId':str(m['teams'][opp]['id']),'own':own,'opp':other})
+            result.append({'id':m['fixture']['id'],'opponentId':str(m['teams'][opp]['id']),'venue':'H' if side=='home' else 'A','own':own,'opp':other})
         return result
     strength_rows=model_history_rows(past)
     by_id={m['fixture']['id']:m for m in upcoming}
@@ -1633,7 +1690,7 @@ class Handler(BaseHTTPRequestHandler):
                 fid=int(val('id')); nh=int(val('nh','10').replace('all','30')); na=int(val('na','10').replace('all','30'))
                 vh=val('vh','all'); va=val('va','all')
                 if fid<1 or not 1<=nh<=30 or not 1<=na<=30 or vh not in ('all','H','A') or va not in ('all','H','A'): raise ValueError()
-                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va,halves_only=val('halves','0')=='1',include_availability=val('halves','0')!='1')
+                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va,halves_only=val('halves','0')=='1',include_availability=val('availability','0')=='1' or (val('halves','0')!='1' and val('compact','0')!='1'),compact_only=val('compact','0')=='1')
             else:
                 return self.send(404,'{"error":"Nie znaleziono"}')
             self.send(
