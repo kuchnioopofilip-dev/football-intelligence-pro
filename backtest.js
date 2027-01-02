@@ -1,31 +1,39 @@
 /* Prospective, device-local evaluation: one pre-kickoff forecast per match. */
 const bt=$('backtest');
-bt.innerHTML='<div class="card ct-hero"><h2>Wyniki prognoz meczów</h2><p class="muted">Piłka nożna · liczba spotkań z pobranego terminarza i skuteczność prognoz zapisanych przed meczem. Typy z kuponów mają oddzielny raport.</p><div class="fi-report-filters"><div><label for="btDay">Data meczu</label><input id="btDay" type="date"></div><div><label for="btPeriod">Zakres</label><select id="btPeriod"><option value="day">Wybrany dzień</option><option value="all">Cała historia</option><option value="range">Zakres dat</option></select></div><div id="btFromBox" hidden><label for="btFrom">Od daty</label><input id="btFrom" type="date"></div><div id="btToBox" hidden><label for="btTo">Do daty</label><input id="btTo" type="date"></div><div><label for="btLeague">Liga</label><select id="btLeague"><option value="all">Wszystkie ligi z archiwum</option></select></div><div><label for="btMarket">Rynek</label><select id="btMarket"><option value="1x2">1X2 — wynik meczu</option><option value="htft">HT/FT</option><option value="ht">1X2 do przerwy</option><option value="btts">Obie strzelą</option><option value="over05">Gole 0,5</option><option value="over15">Gole 1,5</option><option value="over25">Gole 2,5</option><option value="over35">Gole 3,5</option></select></div></div><details><summary>Ustawienia modelu</summary><label for="btModel">Prognoza</label><select id="btModel"><option value="auto">Pierwsza zapisana przed meczem</option><option value="basic">Automatyczna — bramkowa</option><option value="detailed">Szczegółowa</option></select></details><div class="actions"><button id="btRefresh" class="primary" type="button">Pobierz terminarz i wyniki</button></div><p id="btStatus" role="status" class="muted"></p><small>Wybierz konkretną ligę i dzień, aby pobrać cały dostępny terminarz, także mecze bez prognozy. Dane zapisują się na tym urządzeniu.</small></div><div id="btOutput"></div>';
+bt.innerHTML='<div class="card ct-hero"><h2>Wyniki prognoz meczów</h2><p class="muted">Piłka nożna · liczba spotkań z pobranego terminarza i skuteczność prognoz zapisanych przed meczem. Typy z kuponów mają oddzielny raport.</p><div class="fi-report-filters"><div><label for="btDay">Data meczu</label><input id="btDay" type="date"></div><div><label for="btPeriod">Zakres</label><select id="btPeriod"><option value="day">Wybrany dzień</option><option value="all">Cała historia</option><option value="range">Zakres dat</option></select></div><div id="btFromBox" hidden><label for="btFrom">Od daty</label><input id="btFrom" type="date"></div><div id="btToBox" hidden><label for="btTo">Do daty</label><input id="btTo" type="date"></div><div><label for="btLeague">Liga</label><select id="btLeague"><option value="all">Wszystkie ligi z archiwum</option></select></div><div><label for="btMarket">Rynek</label><select id="btMarket"><option value="1x2">1X2 — wynik meczu</option><option value="htft">HT/FT</option><option value="ht">1X2 do przerwy</option><option value="btts">Obie strzelą</option><option value="over05">Gole 0,5</option><option value="over15">Gole 1,5</option><option value="over25">Gole 2,5</option><option value="over35">Gole 3,5</option></select></div></div><details><summary>Ustawienia modelu</summary><label for="btModel">Prognoza</label><select id="btModel"><option value="auto">Pierwsza zapisana przed meczem</option><option value="basic">Automatyczna — bramkowa</option><option value="detailed">Szczegółowa</option></select></details><div class="actions"><button id="btRefresh" class="primary" type="button">Pobierz mecze, prognozy i wyniki</button></div><p id="btStatus" role="status" class="muted"></p><p id="btAutoStatus" role="status" class="muted">Automatyczny zapis prognoz włączony.</p><small>Dla pobranych meczów prognozy bramkowe obliczą się automatycznie przed pierwszym gwizdkiem. Dane zapisują się na tym urządzeniu.</small></div><div id="btOutput"></div>';
 for(const [id,n] of Object.entries(scanLeagues))$('btLeague').add(new Option(n,id));
 $('btDay').value=$('btFrom').value=$('btTo').value=archiveToday();
-function btOutcome(s,f,market){
-    if(!Array.isArray(f.score)||f.score.length!==2||!f.score.every(x=>Number.isInteger(x)&&x>=0))return null;
-    const final=archiveResult(f.score),g=f.score[0]+f.score[1];
-    let probs,actual,keys;
-    if(market==='1x2'){probs=s.oneXTwo;actual=final;keys=['1','X','2'];}
+function btPrediction(s,market){
+    let probs,keys;
+    if(market==='1x2'){probs=s.oneXTwo;keys=['1','X','2'];}
     else if(market==='htft'||market==='ht'){
-        if(!Array.isArray(f.ht)||f.ht.length!==2||!f.ht.every((x,i)=>Number.isInteger(x)&&x>=0&&x<=f.score[i]))return null;
-        const ht=archiveResult(f.ht);
-        probs=s.halves?.[market];actual=market==='ht'?ht:ht+'/'+final;
-        keys=market==='ht'?['1','X','2']:['1','X','2'].flatMap(a=>['1','X','2'].map(b=>a+'/'+b));
+        probs=s.halves?.[market];keys=market==='ht'?['1','X','2']:['1','X','2'].flatMap(a=>['1','X','2'].map(b=>a+'/'+b));
     }else{
         const line=({over05:.5,over15:1.5,over25:2.5,over35:3.5})[market];
         const p=market==='btts'?s.btts:s.totals?.[line];
         if(!Number.isFinite(p))return null;
         probs={'Tak':p,'Nie':1-p};keys=['Tak','Nie'];
-        actual=(market==='btts'?f.score.every(x=>x>0):g>line)?'Tak':'Nie';
     }
     if(!probs||!keys.every(k=>Number.isFinite(probs[k])&&probs[k]>=-1e-8&&probs[k]<=1+1e-8))return null;
     const sum=keys.reduce((a,k)=>a+probs[k],0);if(Math.abs(sum-1)>1e-5)return null;
     const pr=Object.fromEntries(keys.map(k=>[k,Math.max(0,Math.min(1,probs[k]))]));
     const best=keys.reduce((a,k)=>pr[k]>pr[a]?k:a,keys[0]);
-    const brier=keys.reduce((a,k)=>a+(pr[k]-(k===actual?1:0))**2,0);
-    return {keys,pr,actual,best,confidence:pr[best],correct:best===actual,brier,logloss:-Math.log(Math.max(1e-15,pr[actual]))};
+    return {keys,pr,best,confidence:pr[best]};
+}
+function btOutcome(s,f,market){
+    if(!Array.isArray(f.score)||f.score.length!==2||!f.score.every(x=>Number.isInteger(x)&&x>=0))return null;
+    const prediction=btPrediction(s,market);if(!prediction)return null;
+    const {keys,pr,best}=prediction,final=archiveResult(f.score),g=f.score[0]+f.score[1];
+    let actual;
+    if(market==='1x2')actual=final;
+    else if(market==='htft'||market==='ht'){
+        if(!Array.isArray(f.ht)||f.ht.length!==2||!f.ht.every((x,i)=>Number.isInteger(x)&&x>=0&&x<=f.score[i]))return null;
+        const ht=archiveResult(f.ht);actual=market==='ht'?ht:ht+'/'+final;
+    }else{
+        const line=({over05:.5,over15:1.5,over25:2.5,over35:3.5})[market];
+        actual=(market==='btts'?f.score.every(x=>x>0):g>line)?'Tak':'Nie';
+    }
+    return {...prediction,actual,correct:best===actual,brier:keys.reduce((a,k)=>a+(pr[k]-(k===actual?1:0))**2,0),logloss:-Math.log(Math.max(1e-15,pr[actual]))};
 }
 
 function btSnapshot(r,kind){
@@ -34,8 +42,8 @@ function btSnapshot(r,kind){
 }
 function btClassify(r,kind,market,now=Date.now()/1000){
     const f=r.fixture,s=btSnapshot(r,kind);
-    if(!s)return {r,f,s,state:'missing',reason:archivePreferred(r)&&kind!=='auto'?'Nie zapisano prognozy w wybranym modelu.':r.analysisIssue||(!f.finished&&f.kickoff>now?'Prognoza jeszcze niezapisana.':'Nie zapisano prognozy przed rozpoczęciem meczu.')};
-    if(!f.finished)return {r,f,s,state:'pending',reason:r.settlementIssue||(!Object.hasOwn(espnLeagues,r.leagueId)&&f.kickoff<=now?'Brak potwierdzonego źródła rozliczania tej ligi według ID.':f.kickoff>now?'Mecz jeszcze się nie rozpoczął.':/POSTPON|CANCEL|ABANDON|SUSPEND/i.test(f.status||'')?'Mecz przełożony, odwołany lub przerwany.':'Brak potwierdzonego wyniku po 90 minutach.')};
+    if(!s)return {r,f,s,state:'missing',reason:archivePreferred(r)&&kind!=='auto'?'Nie zapisano prognozy w wybranym modelu.':r.analysisIssue||(!f.finished&&f.kickoff>now?'Oczekuje na automatyczną analizę przed meczem.':'Nie zapisano prognozy przed rozpoczęciem meczu.')};
+    if(!f.finished)return {r,f,s,...(btPrediction(s,market)||{}),state:'pending',reason:r.settlementIssue||(!Object.hasOwn(espnLeagues,r.leagueId)&&f.kickoff<=now?'Brak potwierdzonego źródła rozliczania tej ligi według ID.':f.kickoff>now?'Mecz jeszcze się nie rozpoczął.':/POSTPON|CANCEL|ABANDON|SUSPEND/i.test(f.status||'')?'Mecz przełożony, odwołany lub przerwany.':'Brak potwierdzonego wyniku po 90 minutach.')};
     const score=btOutcome(s,f,market);
     if(!score)return {r,f,s,state:'pending',reason:'Brak wiarygodnych danych wyniku lub zapisanej prognozy dla wybranego rynku.'};
     return {r,f,s,state:score.correct?'won':'lost',...score};
@@ -65,10 +73,10 @@ function btList(){
         const f=x.f;
         return '<div class="ct-report-row"><div><strong>'+esc(f.home)+' – '+esc(f.away)+'</strong><small>'+esc(f.date)+' · '+esc(f.time||'')+' · '+esc(f.league||x.r.leagueId)+'</small>'+
             '<small>Wynik: '+(f.finished&&Array.isArray(f.score)?esc(f.score.join(':')):'—')+(f.ht&&f.finished?' · do przerwy '+esc(f.ht.join(':')):'')+'</small>'+
-            (x.best?'<small>Prognoza: '+esc(btLabel($('btMarket').value,x.best))+' ('+pct(x.confidence)+') · rzeczywiste: '+esc(btLabel($('btMarket').value,x.actual))+'</small>':'')+
+            (x.best?'<small>Prognoza: '+esc(btLabel($('btMarket').value,x.best))+' ('+pct(x.confidence)+')'+(x.actual!=null?' · rzeczywiste: '+esc(btLabel($('btMarket').value,x.actual)):'')+'</small>':'')+
             (x.reason?'<small>'+esc(x.reason)+'</small>':'')+
             (x.s?'<small>Zapisano: '+esc(new Date(x.s.at*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}))+'</small>':'')+
-            '</div><span class="'+(x.state==='won'?'ct-good':x.state==='lost'?'ct-bad':'ct-muted')+'">'+names[x.state]+'</span></div>';
+            '</div><span class="'+(x.state==='won'?'ct-good':x.state==='lost'?'ct-bad':'ct-muted')+'">'+(x.state==='missing'&&!f.finished&&f.kickoff>Date.now()/1000&&!x.r.analysisIssue&&!archivePreferred(x.r)?'W kolejce':names[x.state])+'</span></div>';
     }).join('')||'<p class="muted">Brak spotkań w tym widoku.</p>';
     $('btMore').hidden=rows.length<=btLimit;
 }
@@ -109,13 +117,26 @@ function btGroups(records,c,manual,now=Date.now()){
     return [...groups.values()].sort((a,b)=>manual?b.day.localeCompare(a.day):Math.min(...a.records.map(r=>r.resultAttempt||0))-Math.min(...b.records.map(r=>r.resultAttempt||0)));
 }
 async function btRefresh(manual=false){
-    if(btRefreshing||document.hidden||(!manual&&(archiveBusy||(typeof apiBusy!=='undefined'&&apiBusy)||(typeof scanBusy!=='undefined'&&scanBusy)||['nbcStop','fcStop','hcStop','tcStop'].some(id=>$(id)&&!$(id).disabled))))return;
+    if(btRefreshing||document.hidden||(!manual&&(archiveAutoBusy||archiveBusy||(typeof apiBusy!=='undefined'&&apiBusy)||(typeof scanBusy!=='undefined'&&scanBusy)||['nbcStop','fcStop','hcStop','tcStop'].some(id=>$(id)&&!$(id).disabled))))return;
     btRefreshing=true;$('btRefresh').disabled=true;
     try{
         const c=btSelection(),records=await archiveAll();
         if(c.from&&c.to&&c.from>c.to)throw Error('Od daty musi być nie później niż Do daty.');
         if(manual&&c.league!=='all'&&!Object.hasOwn(espnLeagues,c.league)){
-            $('btStatus').textContent='Ta liga ma alternatywne dane przedmeczowe, ale nie ma potwierdzonego źródła rozliczania według ID. Zapisane prognozy pozostają w archiwum.';return;
+            if(c.from&&c.from===c.to)archiveAutoRequest(c.league,c.from);
+            $('btStatus').textContent='Ta liga ma alternatywne dane przedmeczowe. Zlecono dostępną analizę; brak potwierdzonego źródła rozliczania według ID.';return;
+        }
+        // A date selected with "all" can explicitly fetch the complete ESPN
+        // calendar; subsequent automatic passes analyse its matches one league at a time.
+        if(manual&&c.league==='all'&&c.from&&c.from===c.to){
+            $('btStatus').textContent='Pobieranie pełnego terminarza ESPN…';
+            try{
+                const d=await callApi('football/schedule',{date:c.from});
+                if(!Array.isArray(d?.fixtures))throw Error('Niekompletny terminarz.');
+                await archiveAutoSchedule(d.fixtures.filter(f=>f.date===c.from));
+                $('btStatus').textContent='Pobrano '+d.fixtures.length+' meczów. '+(d.unavailable?.length?'Brak terminarza '+d.unavailable.length+' lig. ':'')+'Nadchodzące mecze trafiły do automatycznej analizy.';
+                return;
+            }catch(e){$('btStatus').textContent='Nie udało się pobrać całego terminarza: '+e.message+' Wybierz konkretną ligę.';return;}
         }
         const groups=btGroups(records,c,manual);
         if(!groups.length){if(manual)$('btStatus').textContent='Brak zapisanych lig w tym zakresie. Wybierz konkretną ligę i dzień, aby pobrać terminarz.';return;}
@@ -140,13 +161,27 @@ async function btRefresh(manual=false){
         }
         if(manual||bt.classList.contains('active'))$('btStatus').textContent='Zaktualizowano '+(done-errors)+'/'+done+' lig i dni.'+(errors?' Nie udało się pobrać '+errors+' grup; dane pozostają zapisane.':'')+(groups.length>due.length?' Pozostałe grupy zostaną sprawdzone przy następnej aktualizacji.':'');
     }catch(e){$('btStatus').textContent='Nie udało się sprawdzić wyników: '+e.message;}
-    finally{btRefreshing=false;$('btRefresh').disabled=false;if(manual||bt.classList.contains('active'))await btRender();}
+    finally{btRefreshing=false;$('btRefresh').disabled=false;archiveAutoKick(350);if(manual||bt.classList.contains('active'))await btRender();}
 }
 function btChange(){
     const period=$('btPeriod').value;$('btDay').disabled=period!=='day';$('btFromBox').hidden=$('btToBox').hidden=period!=='range';btLimit=40;btState='all';$('btStatus').textContent='';btRender();
 }
-for(const id of ['btLeague','btModel','btMarket','btFrom','btTo','btDay','btPeriod'])$(id).onchange=btChange;
+let btSelectionTimer=null;const btSelectionAttempts=new Map();
+function btAutoSelected(){
+    if(btSelectionTimer!==null)clearTimeout(btSelectionTimer);
+    btSelectionTimer=setTimeout(()=>{
+        btSelectionTimer=null;
+        if(!bt.classList.contains('active')||document.hidden)return;
+        const c=btSelection();
+        if(c.league==='all'||!c.from||c.from!==c.to||c.from<archiveToday()||c.from>archiveDateShift(archiveToday(),7))return;
+        const key=c.league+'|'+c.from,now=Date.now();
+        if(now-(btSelectionAttempts.get(key)||0)<300000){archiveAutoKick(200);return;}
+        if(btRefreshing){btAutoSelected();return;}
+        btSelectionAttempts.set(key,now);btRefresh(true);
+    },650);
+}
+for(const id of ['btLeague','btModel','btMarket','btFrom','btTo','btDay','btPeriod'])$(id).onchange=()=>{btChange();if(!['btModel','btMarket'].includes(id))btAutoSelected();};
 $('btRefresh').onclick=()=>btRefresh(true);
-document.querySelector('[data-tab="backtest"]').addEventListener('click',()=>{btRender();btRefresh();});
+document.querySelector('[data-tab="backtest"]').addEventListener('click',()=>{btRender();btRefresh();btAutoSelected();archiveAutoKick(100);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){btRefresh();if(bt.classList.contains('active'))btRender();}});
 setTimeout(()=>btRefresh(),5000);setInterval(()=>btRefresh(),300000);

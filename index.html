@@ -509,7 +509,7 @@ body[data-view="dashboard"] .hero{display:flex}
         <div><label for="fiDashLeague">Liga</label><select id="fiDashLeague"><option value="top">Top 5 lig</option><option value="all">Wszystkie ligi i puchary</option><option value="extra">Inne rozgrywki (Superbet)</option></select></div>
         <button id="fiDashRefresh" type="button">Odśwież</button>
       </div>
-      <div id="fiDashSchedule" class="dash-fixture-list" aria-live="polite"></div>
+      <p id="fiDashForecastStatus" class="muted" role="status">Automatyczne prognozy z pobranego terminarza.</p><div id="fiDashSchedule" class="dash-fixture-list" aria-live="polite"></div>
       <div class="dash-schedule-footer"><small id="fiDashScheduleInfo" role="status"></small><button type="button" id="fiDashMore" hidden>Pokaż wszystkie</button></div>
     </div>
     <div class="dash-side">
@@ -775,6 +775,7 @@ function demo(){source='demo';$('histH').value=demoH;$('histA').value=demoA;$('h
    const completed=f=>f.finished?1:0;
    scheduleRows=all.sort((a,b)=>completed(a)-completed(b)||a.kickoff-b.kickoff||a.home.localeCompare(b.home,'pl'));
    drawSchedule();
+   if(typeof archiveAutoSchedule==='function')archiveAutoSchedule(scheduleRows).catch(e=>console.warn('Automatyczna analiza:',e.message));
    const info=$('fiDashScheduleInfo');info.textContent=(scheduleRows.length?scheduleRows.length+' spotkań':'Brak spotkań')+(errors.length?' · Niepełne dane: '+errors.join(' • '):league==='extra'?' · Oferta Superbet, bez analizy ESPN':league==='all'?' · ESPN i terminarz Superbet':' · Dane ESPN');
   }
   window.fiOpenMatch=async(f,league)=>{

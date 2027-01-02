@@ -1070,6 +1070,7 @@ async function loadFixtures(){
             $('apiFixture').add(new Option(f.time+' | '+f.home+' – '+f.away,String(f.id)));
             if(typeof archiveMerge==='function')try{await archiveMerge({fixture:f,leagueId:f.leagueId||$('espnLeague').value});}catch(e){console.warn('Archiwum:',e.message);}
         }
+        if(typeof archiveAutoKick==='function')archiveAutoKick();
         $('apiStatus').textContent=apiFixtures.length?'Pobrano '+apiFixtures.length+' meczów.':'ESPN nie zwrócił meczów dla tej ligi i daty. Wybierz inny dzień lub ligę.';
     }catch(e){$('apiFixture').replaceChildren(new Option('Nie udało się pobrać meczów',''));$('apiStatus').textContent=e.message;}
     finally{busy(false);}

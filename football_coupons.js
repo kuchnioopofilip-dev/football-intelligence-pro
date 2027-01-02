@@ -371,6 +371,7 @@ function fcCollect(d,offer,n,minHit,now=Date.now(),filters=ctDefault){
    scheduleWarning=schedule.unavailable?.length?'Niepełne dane z '+schedule.unavailable.length+' lig.':'';
    if(Array.isArray(schedule.leagueOptions))fillLeagues(schedule.leagueOptions,config.league);
    const upcoming=schedule.matches.filter(f=>fcUpcoming(f)&&inRange(f,config));
+   if(typeof archiveAutoSchedule==='function')archiveAutoSchedule(upcoming).catch(e=>console.warn('Automatyczna analiza:',e.message));
    // Keep previously observed fixtures on a partial or empty offer scan.
    // Their quotes must be confirmed again; never include a started match.
    const byKey=new Map(games.filter(f=>eligible(f)).map(f=>[fcKey(f),f]));

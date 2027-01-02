@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const context=vm.createContext({Date,Math,JSON,console,espnLeagues:{'eng.1':'Premier League'}});
 const read=(name,start,end)=>{let s=fs.readFileSync(name,'utf8');return s.slice(s.indexOf(start),s.indexOf(end));};
-vm.runInContext(read('archive.js','function archiveKey','function archiveSnapshot')+'\n'+read('archive.js','function archiveResult','function archiveDetails')+'\n'+read('backtest.js','function btOutcome','function btSelection')+'\n'+read('backtest.js','function btGroups','async function btRefresh')+'\n'+read('backtest.js','function btRelevant','function btSummary')+'\n'+read('coupon_tools.js','function ctResultMatches','function ctSettle'),context);
+vm.runInContext(read('archive.js','function archiveKey','function archiveSnapshot')+'\n'+read('archive.js','function archiveResult','function archiveDetails')+'\n'+read('backtest.js','function btPrediction','function btSelection')+'\n'+read('backtest.js','function btGroups','async function btRefresh')+'\n'+read('backtest.js','function btRelevant','function btSummary')+'\n'+read('coupon_tools.js','function ctResultMatches','function ctSettle'),context);
 const result=s=>JSON.parse(JSON.stringify(vm.runInContext(s,context)));
 test('seven calendar matches but only three real forecasts are counted independently',()=>{
  const r=result(`(()=>{
