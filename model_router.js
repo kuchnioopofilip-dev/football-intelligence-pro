@@ -66,7 +66,7 @@ function routePolicy(d,league){
  }
  return routePolicyCache.get(key);
 }
-function routeApply(m,d,opt,league){
+function routeBaseApply(m,d,opt,league){
  if(!m||!d)return m;
  const fallback=m.strength?.active?'sos':'raw';
  m.goalModel=routeNames[fallback];
@@ -83,6 +83,11 @@ function routeApply(m,d,opt,league){
   // Preserve observed history and SOS profile for other markets.
   return {...m,lh:z.m.lh,la:z.m.la,hp:z.hp,ap:z.ap,cells,prob,home:prob(c=>c.i>c.j),draw:prob(c=>c.i===c.j),away:prob(c=>c.i<c.j),btts:prob(c=>c.i>0&&c.j>0),goalModel:routeNames[policy.key],goalPolicy:policy};
  }catch(e){return m;}
+}
+function routeApply(m,d,opt,league){
+ const base=routeBaseApply(m,d,opt,league);
+ if(!base||typeof footballAvailabilityApply!=='function')return base;
+ try{return footballAvailabilityApply(base,d,opt);}catch(e){return {...base,availability:{applied:false,reason:'Nie udało się oszacować dostępności; zachowano model bazowy.'}};}
 }
 /* Count distributions: validate on actual past head-to-head observations
    collected during ordinary analyses. Never change models on a tiny sample.
@@ -232,3 +237,4 @@ function routeDiagnostics(){
  if(!debug){const st=document.createElement('style');st.textContent='nav button[hidden],#advanced .card[hidden]{display:none!important}';document.head.append(st);}
 }
 routeDiagnostics();
+

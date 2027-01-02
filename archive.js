@@ -37,7 +37,7 @@ async function archiveMerge(item,snapshot=null,kind='basic'){
 }
 function archiveSnapshot(d,model,halves,at,kind,params){
     if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff||Date.now()/1000>=d.fixture.kickoff)return null;
-    const o={at,kind,modelVersion:model.goalModel?'auto-router-v1':model.strength?.active?'2026-12-15-sos-v1':'2026-12-13-v1',strength:model.strength||null,goalModel:model.goalModel||'Poisson',goalPolicy:model.goalPolicy||null,goalHP:model.hp,goalAP:model.ap,countPolicies:model.countPolicies||null,params,lambdaH:model.lh,lambdaA:model.la,
+    const o={at,kind,modelVersion:model.availability?.applied?'auto-router-availability-v1':model.goalModel?'auto-router-v1':model.strength?.active?'2026-12-15-sos-v1':'2026-12-13-v1',availability:model.availability?{applied:model.availability.applied,partial:model.availability.partial,baseline:model.availability.baseline,scaleH:model.availability.scaleH,scaleA:model.availability.scaleA,asOf:model.availability.asOf}:null,strength:model.strength||null,goalModel:model.goalModel||'Poisson',goalPolicy:model.goalPolicy||null,goalHP:model.hp,goalAP:model.ap,countPolicies:model.countPolicies||null,params,lambdaH:model.lh,lambdaA:model.la,
         oneXTwo:{'1':model.home,'X':model.draw,'2':model.away},btts:model.btts,
         totals:Object.fromEntries([.5,1.5,2.5,3.5,4.5,5.5].map(k=>[k,model.prob(c=>c.i+c.j>k)])),
         scores:model.cells.slice().sort((x,y)=>y.p-x.p).slice(0,20).map(c=>[c.i+':'+c.j,c.p]),
@@ -210,3 +210,4 @@ async function archiveDaily(){
 archiveRender().catch(e=>$('archiveStatus').textContent='Pamięć przeglądarki niedostępna: '+e.message);
 // Full archive sync is manual to avoid overloading the free 512 MiB server.
 $('archiveStatus').textContent='Synchronizacja na żądanie: wybierz datę i kliknij synchronizację. Analizowane mecze nadal zapisują się automatycznie.';
+

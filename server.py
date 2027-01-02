@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import nba
 import background_scans
+import football_availability
 import superbet_public as superbet_odds
 import journal_results
 import nba_coupons
@@ -60,7 +61,7 @@ class DataError(Exception): pass
 def espn(league,endpoint,**params):
     global CACHE_BYTES
     if league not in ESPN_LEAGUES: raise DataError('Nieobsługiwana liga ESPN.')
-    if endpoint not in ('scoreboard','summary') and not re.fullmatch(r'teams/\d+/roster',endpoint): raise ValueError()
+    if endpoint not in ('scoreboard','summary','injuries') and not re.fullmatch(r'teams/\d+/roster',endpoint): raise ValueError()
     url='https://site.api.espn.com/apis/site/v2/sports/soccer/'+league+'/'+endpoint+'?'+urlencode(params)
     now=time.time()
     with LOCK:
@@ -85,7 +86,7 @@ def espn(league,endpoint,**params):
     except (URLError,TimeoutError,ValueError):
         raise DataError('ESPN: brak prawidłowej odpowiedzi źródła.') from None
     if not isinstance(data,dict): raise DataError('ESPN: nieoczekiwany format danych.')
-    ttl=86400 if endpoint=='summary' and (data.get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') else 300
+    ttl=86400 if endpoint=='summary' and (data.get('header',{}).get('competitions') or [{}])[0].get('status',{}).get('type',{}).get('completed') else 120 if endpoint=='injuries' else 300
     # Keep compact JSON bytes, not the much larger decoded Python object trees.
     if len(raw)<=CACHE_LIMIT//4:
         with LOCK:
@@ -616,15 +617,17 @@ def player_opponent_context(f,H,A,player_matches):
         result[side]=out
     return result
 
-def build_player_report(league,f,H,A,player_matches):
+def build_player_report(league,f,H,A,player_matches,include_availability=False):
     warnings=[]
     teams=[]
     contexts=player_opponent_context(f,H,A,player_matches)
-    target={};injuries=[]
+    target={};injuries=[];target_data=None
     future=f['fixture']['timestamp']>int(time.time())
     try:
         target_data=espn(league,'summary',event=f['fixture']['id'])
-        if not summary_matches(target_data,f,final=False): raise DataError('ESPN: niezgodna tożsamość składu.')
+        if not summary_matches(target_data,f,final=False):
+            target_data=None
+            raise DataError('ESPN: niezgodna tożsamość składu.')
         target=summary_players(target_data)
         if future:
             for group in target_data.get('injuries',[]) or []:
@@ -647,7 +650,7 @@ def build_player_report(league,f,H,A,player_matches):
                 if p['played'] is not True: continue
                 opponent=next((x['name'] for x in m['teams'].values() if str(x['id'])!=tid),'')
                 venue='H' if str(m['teams']['home']['id'])==tid else 'A'
-                entry['history'].append({'date':fixture_info(m)['date'],'id':mid,'competition':m['league']['name'],'kickoff':m['fixture']['timestamp'],'opponentId':str(next(x['id'] for x in m['teams'].values() if str(x['id'])!=tid)),'opponent':opponent,'venue':venue,'starter':p['starter'],'stats':p['stats']})
+                entry['history'].append({'date':fixture_info(m)['date'],'id':mid,'competition':m['league']['name'],'kickoff':m['fixture']['timestamp'],'opponentId':str(next(x['id'] for x in m['teams'].values() if str(x['id'])!=tid)),'opponent':opponent,'venue':venue,'starter':p['starter'],'position':p['position'],'stats':p['stats']})
         # A current club roster is not historical evidence. Only request for upcoming fixtures.
         roster={}
         if future:
@@ -662,7 +665,17 @@ def build_player_report(league,f,H,A,player_matches):
         active=bool(roster or target.get(tid))
         players=sorted(catalog.values(),key=lambda x:(not x.get('matchRoster',False),not x.get('inSquad',False),-len(x['history']),x['name']))
         teams.append({'id':tid,'name':team['name'],'side':side,'opponentContext':contexts.get(side,{}),'rosterAvailable':bool(roster),'matchRosterAvailable':bool(target.get(tid)),'players':players,'historyMatches':len(matches),'sourceMatches':sum(bool(player_matches.get(m['fixture']['id'],{}).get(tid)) for m in matches)})
-    return {'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future,'injuries':injuries}
+    result={'teams':teams,'labels':PLAYER_LABELS,'warnings':warnings,'future':future,'injuries':injuries}
+    if include_availability:
+        try:
+            availability=football_availability.build_report(league,f,H,A,player_matches,target_data,target,espn)
+            result['availability']=availability
+            if availability.get('teams'):
+                result['injuries']=[{'teamId':t['id'],'name':e['name'],'status':e['status']} for t in availability['teams'] for e in t['entries']]
+        except Exception as e:
+            print('Football availability: '+type(e).__name__,flush=True)
+            result['availability']={'source':'ESPN','available':False,'reason':'Nie udało się potwierdzić danych dostępności.'}
+    return result
 
 
 def model_history_rows(past):
@@ -838,7 +851,7 @@ def confirmed_summary_halves(data,match,timeline=None):
     if any(hs!=derived[side] for source in (existing,confirmed) for side,hs in source.items() if side in derived): return confirmed
     return derived
 
-def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
+def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365,include_availability=False):
     f=next((x for x in day_matches(league,day) if x['fixture']['id']==fid),None)
     if f is None: raise DataError('ESPN: nie znaleziono meczu w wybranym dniu.')
     cutoff=min(f['fixture']['timestamp'],int(time.time()))
@@ -930,7 +943,7 @@ def espn_analyze(league,fid,day,nh,na,vh,va,halves_only=False,history_days=365):
     league_halves=[m['halves'] for m in base_past if set(m.get('halves',{}))=={'home','away'}]
     league_split={side:{'first':sum(x[side][0] for x in league_halves),'total':sum(sum(x[side]) for x in league_halves)} for side in ('home','away')}
     try:
-        player_report=build_player_report(league,f,H,A,player_matches)
+        player_report=build_player_report(league,f,H,A,player_matches,include_availability=include_availability)
     except Exception as e:
         print('ESPN player report: '+type(e).__name__,flush=True)
         player_report={'teams':[],'labels':PLAYER_LABELS,'warnings':['Nie udało się przetworzyć danych zawodników ESPN. Analiza drużyn pozostaje dostępna.']}
@@ -1220,7 +1233,7 @@ def html():
     s=s.replace('<section id="archive">','<section id="backtest"></section><section id="nba"></section><section id="nbaCoupons"></section><section id="footballCoupons"></section><section id="hockeyCoupons"></section><section id="tennisCoupons"></section><section id="couponTracker"></section><section id="favorites"></section><section id="models"></section><section id="advanced"></section><section id="journal"></section><section id="context"><div id="contextOutput"></div></section><section id="archive">',1)
     s=s.replace('<button data-tab="nba">Koszykówka / NBA</button>','<button data-tab="nba">Koszykówka / NBA</button><button data-tab="nbaCoupons">Kupony koszykówki</button><button data-tab="footballCoupons">Kupony piłkarskie</button><button data-tab="hockeyCoupons">Kupony hokejowe</button><button data-tab="tennisCoupons">Tenis ATP / WTA</button><button data-tab="couponTracker">Skuteczność typów</button><button data-tab="favorites">Ulubione</button>',1)
     s=s.replace('<div class="dash-tool-grid">','<div id="ctHomeQuick" class="ct-quick"><button type="button" data-fi-go="nbaCoupons"><span>KOSZYKÓWKA</span><strong>Kupony koszykówki</strong></button><button type="button" data-fi-go="footballCoupons"><span>PIŁKA NOŻNA</span><strong>Kupony piłkarskie</strong></button><button type="button" data-fi-go="hockeyCoupons"><span>HOKEJ</span><strong>Kupony hokejowe</strong></button><button type="button" data-fi-go="tennisCoupons"><span>TENIS</span><strong>ATP / WTA</strong></button><button type="button" data-fi-go="couponTracker"><span>HISTORIA</span><strong>Skuteczność</strong></button></div><div id="ctInstall" class="card ct-install" hidden><div><strong>Football Intelligence na telefonie</strong><small id="ctInstallHint">Dodaj aplikację do ekranu głównego.</small></div><button id="ctInstallBtn" type="button" class="primary">Zainstaluj</button></div><div class="dash-tool-grid">',1)
-    return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8').replace('__FOOTBALL_BACKUP_JSON__',json.dumps({k:v[1]+' ('+v[0]+')' for k,v in superbet_odds.SCHEDULE_ONLY.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('hockey_coupons.js').read_text(encoding='utf-8').replace('__HOCKEY_LEAGUES_JSON__',json.dumps({k:v[0] for k,v in hockey_data.LEAGUES.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('tennis_coupons.js').read_text(encoding='utf-8').replace('__TENNIS_LEAGUES_JSON__',json.dumps(tennis.LEAGUES,ensure_ascii=False))+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('workspace_ui.js').read_text(encoding='utf-8')+'\n</script>',1)
+    return s.replace('</script>',JS.replace('__ESPN_LEAGUES_JSON__',json.dumps(ESPN_LABELS,ensure_ascii=False))+'\n'+Path(__file__).with_name('archive.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('players.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('scanner.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('backtest.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('models.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('market_tests.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('context.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('advanced.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_pro.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_availability.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('model_router.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('superbet_value.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('mobile_ui.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('journal_auto.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('coupon_tools.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('nba_coupons.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('football_coupons.js').read_text(encoding='utf-8').replace('__FOOTBALL_BACKUP_JSON__',json.dumps({k:v[1]+' ('+v[0]+')' for k,v in superbet_odds.SCHEDULE_ONLY.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('hockey_coupons.js').read_text(encoding='utf-8').replace('__HOCKEY_LEAGUES_JSON__',json.dumps({k:v[0] for k,v in hockey_data.LEAGUES.items()},ensure_ascii=False))+'\n'+Path(__file__).with_name('tennis_coupons.js').read_text(encoding='utf-8').replace('__TENNIS_LEAGUES_JSON__',json.dumps(tennis.LEAGUES,ensure_ascii=False))+'\n'+Path(__file__).with_name('app_mobile.js').read_text(encoding='utf-8')+'\n'+Path(__file__).with_name('workspace_ui.js').read_text(encoding='utf-8')+'\n</script>',1)
 # Shared dispatch: normal HTTP API and finite background jobs use the same
 # providers, identities, validation and timestamps.
 SCAN_PATHS={'superbet/quotes','football/coupon-fixtures','football/coupon-history',
@@ -1616,7 +1629,7 @@ class Handler(BaseHTTPRequestHandler):
                 fid=int(val('id')); nh=int(val('nh','10').replace('all','30')); na=int(val('na','10').replace('all','30'))
                 vh=val('vh','all'); va=val('va','all')
                 if fid<1 or not 1<=nh<=30 or not 1<=na<=30 or vh not in ('all','H','A') or va not in ('all','H','A'): raise ValueError()
-                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va,halves_only=val('halves','0')=='1')
+                data=espn_analyze(league,fid,date.fromisoformat(val('date')).isoformat(),nh,na,vh,va,halves_only=val('halves','0')=='1',include_availability=val('halves','0')!='1')
             else:
                 return self.send(404,'{"error":"Nie znaleziono"}')
             self.send(
