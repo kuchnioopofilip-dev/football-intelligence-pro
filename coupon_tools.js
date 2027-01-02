@@ -110,9 +110,24 @@ function ctRecord(sport,legs,config){
  if(changed&&!ctSave(rows))return 0;
  return added;
 }
+function ctResultMatches(r,f){
+ return !!(f&&String(f.id)===String(r.fixture.id)&&String(f.homeId)===String(r.fixture.homeId)&&String(f.awayId)===String(r.fixture.awayId)&&
+  (!f.date||!r.fixture.date||f.date===r.fixture.date)&&(!Number.isFinite(f.kickoff)||!Number.isFinite(r.fixture.kickoff)||f.kickoff===r.fixture.kickoff));
+}
+function ctPendingReason(r,out,now=Date.now(),failed=false){
+ const f=out?.fixture;
+ if(r.fixture.kickoff*1000>now)return 'Mecz jeszcze się nie rozpoczął.';
+ if(!out){if(failed)return 'Źródło nie zwróciło potwierdzonego wyniku.';return now<r.fixture.kickoff*1000+(r.sport==='football'?2:3)*3600000?'Mecz może jeszcze trwać.':'Oczekuje na sprawdzenie wyniku.';}
+ if(!ctResultMatches(r,f))return 'Nie zgadza się identyfikator, termin lub uczestnicy meczu.';
+ if(!f.finished)return /POSTPON|CANCEL|ABANDON|SUSPEND/i.test(f.status||f.statusName||'')?'Mecz przełożony, odwołany lub przerwany.':'Brak potwierdzonego końcowego wyniku.';
+ if(!out.summaryAvailable)return 'Brak potwierdzonych szczegółów meczu.';
+ if(r.playerId&&!out.players?.[r.teamId]?.[r.playerId]?.stats)return 'Niepotwierdzony występ lub brak statystyki zawodnika.';
+ return 'Brak potwierdzonej wartości wybranej statystyki.';
+}
+function ctMatchCount(rows){return new Set(rows.map(r=>JSON.stringify([r.sport,r.fixture.leagueId||'',String(r.fixture.id)]))).size;}
 function ctSettle(r,out){
  const f=out?.fixture;
- if(!out?.summaryAvailable||!f?.finished||String(f.id)!==r.fixture.id||String(f.homeId)!==r.fixture.homeId||String(f.awayId)!==r.fixture.awayId)return null;
+ if(!out?.summaryAvailable||!f?.finished||!ctResultMatches(r,f))return null;
  let hit=null,value=null;
  if(r.playerId){
   const stats=out.players?.[r.teamId]?.[r.playerId]?.stats;
@@ -149,7 +164,7 @@ const ctSportName={nba:'Koszykówka',football:'Piłka nożna',hockey:'Hokej',ten
 function ctReportSport(r){return r.sport==='nba'?(r.fixture.leagueId==='euroleague'?'Euroliga':r.fixture.leagueId==='eurocup'?'EuroCup':'NBA'):ctSportName[r.sport]||r.sport;}
 (function(){
  const root=$('couponTracker');if(!root)return;
- root.innerHTML='<div class="card ct-hero"><h2>Raport dnia</h2><p class="muted">Tylko unikalne typy zapisane przed meczem — z zestawów lub zapisane ręcznie z listy. Nie oceniamy prognoz po poznaniu wyniku.</p><div class="fi-report-filters"><div><label for="ctDate">Data meczu</label><input id="ctDate" type="date"></div><div><label for="ctPeriod">Zakres</label><select id="ctPeriod"><option value="day">Wybrany dzień</option><option value="all">Cała historia</option></select></div><div><label for="ctSport">Sport</label><select id="ctSport"><option value="all">Wszystkie</option><option value="nba">Koszykówka</option><option value="football">Piłka nożna</option><option value="hockey">Hokej</option><option value="tennis">Tenis</option></select></div><div><label for="ctLeague">Rozgrywki</label><select id="ctLeague"><option value="all">Wszystkie</option></select></div><div><label for="ctStat">Statystyka</label><select id="ctStat"><option value="all">Wszystkie</option></select></div></div><div id="ctMetrics" class="ct-metrics"></div><div class="actions"><button id="ctCheck" class="primary" type="button">Sprawdź wyniki</button><button id="ctExport" type="button">Eksport całej historii</button></div><p id="ctStatus" role="status" class="muted"></p><small>Historia tylko na tym urządzeniu. Weryfikacja podczas otwarcia aplikacji. Brak danych, niepotwierdzony występ lub nieukończony mecz pozostają nierozliczone.</small></div><div class="card"><h3>Według dyscypliny i rozgrywek</h3><div id="ctSports"></div></div><div class="card"><h3>Według statystyki</h3><div id="ctGroups"></div></div><div class="card"><h3>Historia</h3><div class="grid"><div><label>Wynik</label><select id="ctState"><option value="all">Wszystkie</option><option value="won">Trafione</option><option value="lost">Nietrafione</option><option value="pending">Nierozliczone</option></select></div></div><div id="ctList"></div><button id="ctMore" type="button">Pokaż więcej</button></div>';
+ root.innerHTML='<div class="card ct-hero"><h2>Raport typów</h2><p class="muted">Tutaj liczymy zapisane typy ze wszystkich sportów, a nie wszystkie mecze z terminarza. Wyniki prognoz piłkarskich znajdziesz w zakładce obok.</p><div class="fi-report-filters"><div><label for="ctDate">Data meczu</label><input id="ctDate" type="date"></div><div><label for="ctPeriod">Zakres</label><select id="ctPeriod"><option value="day">Wybrany dzień</option><option value="all">Cała historia</option></select></div><div><label for="ctSport">Sport</label><select id="ctSport"><option value="all">Wszystkie</option><option value="nba">Koszykówka</option><option value="football">Piłka nożna</option><option value="hockey">Hokej</option><option value="tennis">Tenis</option></select></div><div><label for="ctLeague">Rozgrywki</label><select id="ctLeague"><option value="all">Wszystkie</option></select></div><div><label for="ctStat">Statystyka</label><select id="ctStat"><option value="all">Wszystkie</option></select></div></div><p id="ctMatchSummary" class="muted"></p><div id="ctMetrics" class="ct-metrics"></div><div class="actions"><button id="ctCheck" class="primary" type="button">Sprawdź wyniki</button><button id="ctExport" type="button">Eksport całej historii</button></div><p id="ctStatus" role="status" class="muted"></p><small>Historia tylko na tym urządzeniu. Weryfikacja podczas otwarcia aplikacji. Brak danych, niepotwierdzony występ lub nieukończony mecz pozostają nierozliczone.</small></div><div class="card"><h3>Według dyscypliny i rozgrywek</h3><div id="ctSports"></div></div><div class="card"><h3>Według statystyki</h3><div id="ctGroups"></div></div><div class="card"><h3>Historia</h3><div class="grid"><div><label>Wynik</label><select id="ctState"><option value="all">Wszystkie</option><option value="won">Trafione</option><option value="lost">Nietrafione</option><option value="pending">Nierozliczone</option></select></div></div><div id="ctList"></div><button id="ctMore" type="button">Pokaż więcej</button></div>';
  let busy=false,limit=40;
  const statLabel=r=>r.sport==='nba'?(nbcStatName[r.stat]||r.stat):r.sport==='hockey'?(hcCategories[r.stat]||r.stat):r.sport==='tennis'?(tcCategories[r.stat]||r.stat):(fcCategories[r.stat]||r.stat);
  function render(){
@@ -158,13 +173,14 @@ function ctReportSport(r){return r.sport==='nba'?(r.fixture.leagueId==='euroleag
   fill('ctLeague',[...new Map(base.map(r=>[r.fixture.leagueId||'nba',r.fixture.league|| (r.sport==='nba'?ctReportSport(r):r.fixture.leagueId||'NBA')])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'pl')));
   const league=$('ctLeague').value;fill('ctStat',[...new Map(ctReportRows(base,'','all',league).map(r=>[r.stat,statLabel(r)])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'pl')));
   const all=ctReportRows(base,'','all',league,$('ctStat').value),{won,lost,pending,rate}=ctReportCounts(all);
+  $('ctMatchSummary').textContent=all.length+' zapisanych typów · '+ctMatchCount(all)+' różnych meczów.';
   $('ctMetrics').innerHTML=[['Skuteczność',rate===null?'—':rate+'%'],['Trafione',won],['Nietrafione',lost],['Nierozliczone',pending]].map(([l,v])=>'<div><small>'+l+'</small><strong>'+v+'</strong></div>').join('');
   const sports=new Map();for(const r of all){const k=ctReportSport(r);if(!sports.has(k))sports.set(k,[]);sports.get(k).push(r);}
   $('ctSports').innerHTML=[...sports].map(([k,v])=>{const x=ctReportCounts(v);return '<div class="ct-report-row"><strong>'+esc(k)+'</strong><span>'+(x.rate===null?'—':x.rate+'%')+' · '+x.won+'/'+(x.won+x.lost)+' · '+x.pending+' ocz.</span></div>';}).join('')||'<p class="muted">Brak zapisanych typów w tym zakresie.</p>';
   const groups=new Map();for(const r of all){const k=(r.sport==='nba'?((r.fixture.leagueId==='euroleague'?'Euroliga':r.fixture.leagueId==='eurocup'?'EuroCup':'NBA')+' · '):r.sport==='hockey'?'Hokej · ':r.sport==='tennis'?'Tenis · ':'Piłka · ')+statLabel(r),v=groups.get(k)||[0,0,0];v[r.status==='won'?0:r.status==='lost'?1:2]++;groups.set(k,v);}
   $('ctGroups').innerHTML=[...groups].map(([l,[w,b,p]])=>'<div class="ct-report-row"><strong>'+esc(l)+'</strong><span>'+(w+b?Math.round(w/(w+b)*100)+'%':'—')+' · '+w+'/'+(w+b)+' · '+p+' ocz.</span></div>').join('')||'<p class="muted">Brak zapisanych typów.</p>';
   const list=all.filter(r=>$('ctState').value==='all'||r.status===$('ctState').value).reverse();
-  $('ctList').innerHTML=list.slice(0,limit).map(r=>'<div class="ct-report-row"><div><strong>'+esc(r.label)+'</strong><small>'+esc(r.fixture.date)+' · '+esc(r.fixture.home)+' – '+esc(r.fixture.away)+'</small><small>Historia '+r.hits+'/'+r.n+' · kurs '+r.odds.toFixed(2)+(r.actual!=null?' · wynik '+esc(r.actual):'')+'</small></div><span class="'+(r.status==='won'?'ct-good':r.status==='lost'?'ct-bad':'ct-muted')+'">'+(r.status==='won'?'Trafiony':r.status==='lost'?'Nietrafiony':'Oczekuje')+'</span></div>').join('')||'<p class="muted">Nie ma jeszcze typów w tej kategorii.</p>';
+  $('ctList').innerHTML=list.slice(0,limit).map(r=>'<div class="ct-report-row"><div><strong>'+esc(r.label)+'</strong><small>'+esc(r.fixture.date)+' · '+esc(r.fixture.home)+' – '+esc(r.fixture.away)+'</small><small>Historia '+r.hits+'/'+r.n+' · kurs '+r.odds.toFixed(2)+(r.actual!=null?' · wynik '+esc(r.actual):'')+'</small>'+(r.status==='pending'?'<small>'+esc(r.settlementReason||ctPendingReason(r,null))+'</small>':'')+'</div><span class="'+(r.status==='won'?'ct-good':r.status==='lost'?'ct-bad':'ct-muted')+'">'+(r.status==='won'?'Trafiony':r.status==='lost'?'Nietrafiony':'Oczekuje')+'</span></div>').join('')||'<p class="muted">Nie ma jeszcze typów w tej kategorii.</p>';
   $('ctMore').hidden=list.length<=limit;if(ctStorageError)$('ctStatus').textContent='Pamięć lokalna niedostępna lub pełna — wyeksportuj historię.';
  }
  async function check(){
@@ -175,9 +191,9 @@ function ctReportSport(r){return r.sport==='nba'?(r.fixture.leagueId==='euroleag
    const groups=new Map();for(const r of pending){const k=[r.sport,r.fixture.leagueId,r.fixture.id].join('|');if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
    const due=[...groups.values()].sort((a,b)=>(day?Number(b[0].fixture.date===day)-Number(a[0].fixture.date===day):0)||(a[0].lastAttempt||0)-(b[0].lastAttempt||0)).slice(0,15);
    for(const g of due){
-    const r=g[0],f=r.fixture;let out=null;
-    try{out=await callApi(r.sport==='nba'?nbcEndpoint(nbcLeague(f),'coupon-result'):r.sport==='hockey'?'hockey/coupon-result':r.sport==='tennis'?'tennis/coupon-result':'football/coupon-result',{date:f.date,id:f.id,...(f.leagueId?{league:f.leagueId}:{}),...(['hockey','tennis'].includes(r.sport)?{home:f.home,away:f.away,homeId:f.homeId,awayId:f.awayId,kickoff:f.kickoff}:{})});}catch{}
-    const current=ctLoad(),keys=new Set(g.map(x=>x.key));for(const row of current)if(row.status==='pending'&&keys.has(row.key)){row.lastAttempt=Date.now();const settled=ctSettle(row,out);if(settled)Object.assign(row,settled);}
+    const r=g[0],f=r.fixture;let out=null,failed=false;
+    try{out=await callApi(r.sport==='nba'?nbcEndpoint(nbcLeague(f),'coupon-result'):r.sport==='hockey'?'hockey/coupon-result':r.sport==='tennis'?'tennis/coupon-result':'football/coupon-result',{date:f.date,id:f.id,...(f.leagueId?{league:f.leagueId}:{}),...(['hockey','tennis'].includes(r.sport)?{home:f.home,away:f.away,homeId:f.homeId,awayId:f.awayId,kickoff:f.kickoff}:{})});}catch{failed=true;}
+    const current=ctLoad(),keys=new Set(g.map(x=>x.key));for(const row of current)if(row.status==='pending'&&keys.has(row.key)){row.lastAttempt=Date.now();const settled=ctSettle(row,out);if(settled){Object.assign(row,settled);delete row.settlementReason;}else row.settlementReason=ctPendingReason(row,out,Date.now(),failed);}
     ctSave(current);
    }
    $('ctStatus').textContent='Ostatnie sprawdzenie: '+new Date().toLocaleString('pl-PL')+'. '+due.length+' meczów sprawdzonych.';

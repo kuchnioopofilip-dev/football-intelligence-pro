@@ -18,26 +18,52 @@ async function archiveAll(){
         req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
     });
 }
-function archiveEligible(p,f){
-    return p&&Number.isFinite(p.at)&&Number.isFinite(f.kickoff)&&p.at<f.kickoff;
+function archiveIdentity(f,league=f?.leagueId){
+    if(!f||!league||f.id==null||f.homeId==null||f.awayId==null||!Number.isFinite(f.kickoff))return null;
+    return JSON.stringify([league,String(f.id),String(f.homeId),String(f.awayId),f.kickoff]);
+}
+function archiveEligible(p,f,league=f?.leagueId){
+    return !!(p&&Number.isFinite(p.at)&&Number.isFinite(f?.kickoff)&&p.at<f.kickoff&&
+        (!p.fixtureIdentity||p.fixtureIdentity===archiveIdentity(f,league)));
+}
+function archiveMergeRecord(old,item,snapshot,kind){
+    const f={...item.fixture,leagueId:item.leagueId},identity=archiveIdentity(f),prev=old?.fixture;
+    const previousIdentity=archiveIdentity(prev,item.leagueId),same=!prev||previousIdentity===identity;
+    const merged={...old,key:archiveKey(item.leagueId,f.id),leagueId:item.leagueId,fixture:{...(same?prev:{}),...f},lastSeen:new Date().toISOString()};
+    // A changed fixture identity or kickoff must not inherit another result or forecast.
+    for(const k of ['basic','detailed'])if(merged[k]&&!merged[k].fixtureIdentity&&previousIdentity)merged[k]={...merged[k],fixtureIdentity:previousIdentity};
+    if(same&&prev?.finished&&!f.finished&&!/CANCEL|POSTPON|ABANDON|CONFLICT|SUSPEND/i.test(f.status||'')){
+        merged.fixture={...merged.fixture,finished:true,score:prev.score,ht:prev.ht,status:prev.status};
+    }
+    if(same&&f.finished&&prev?.finished&&JSON.stringify(f.score)===JSON.stringify(prev.score)&&!f.ht)merged.fixture.ht=prev.ht||null;
+    if(!same){merged.settlementIssue='Zmieniono termin lub uczestników spotkania.';merged.resultAttempt=0;}
+    if(item.settlementIssue!==undefined)merged.settlementIssue=item.settlementIssue;
+    if(item.resultAttempt!==undefined)merged.resultAttempt=item.resultAttempt;
+    if(item.analysisIssue!==undefined)merged.analysisIssue=item.analysisIssue;
+    if(archiveEligible(snapshot,f)&&identity&&!archiveEligible(merged[kind],f)){
+        merged[kind]={...snapshot,fixtureIdentity:identity};merged.analysisIssue='';
+    }
+    return merged;
 }
 async function archiveMerge(item,snapshot=null,kind='basic'){
     const f=item.fixture,key=archiveKey(item.leagueId,f.id),db=await archiveDB;
     return new Promise((resolve,reject)=>{
         const tx=db.transaction('matches','readwrite'),store=tx.objectStore('matches'),req=store.get(key);
-        req.onsuccess=()=>{
-            const old=req.result||{key,leagueId:item.leagueId};
-            const merged={...old,fixture:{...old.fixture,...f,score:f.score??old.fixture?.score??null,ht:f.ht??old.fixture?.ht??null,finished:f.finished||old.fixture?.finished||false},lastSeen:new Date().toISOString()};
-            // Preserve first genuine pre-match snapshot of each type.
-            if(archiveEligible(snapshot,f)&&!merged[kind])merged[kind]=snapshot;
-            store.put(merged);
-        };
+        req.onsuccess=()=>store.put(archiveMergeRecord(req.result,item,snapshot,kind));
+        tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+}
+async function archiveMark(key,patch){
+    const db=await archiveDB;
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction('matches','readwrite'),store=tx.objectStore('matches'),req=store.get(key);
+        req.onsuccess=()=>{if(req.result)store.put({...req.result,...patch});};
         tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
     });
 }
 function archiveSnapshot(d,model,halves,at,kind,params){
-    if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff||Date.now()/1000>=d.fixture.kickoff)return null;
-    const o={at,kind,modelVersion:model.availability?.applied?'auto-router-availability-v1':model.goalModel?'auto-router-v1':model.strength?.active?'2026-12-15-sos-v1':'2026-12-13-v1',availability:model.availability?{applied:model.availability.applied,partial:model.availability.partial,baseline:model.availability.baseline,scaleH:model.availability.scaleH,scaleA:model.availability.scaleA,asOf:model.availability.asOf}:null,strength:model.strength||null,goalModel:model.goalModel||'Poisson',goalPolicy:model.goalPolicy||null,goalHP:model.hp,goalAP:model.ap,countPolicies:model.countPolicies||null,params,lambdaH:model.lh,lambdaA:model.la,
+    if(!model||!Number.isFinite(at)||at>=d.fixture.kickoff||Date.now()/1000>=d.fixture.kickoff||d.fixture.finished||!['STATUS_SCHEDULED','STATUS_PRE_GAME','STATUS_DELAYED',''].includes(d.fixture.status||''))return null;
+    const o={at:Math.max(at,Date.now()/1000),kind,modelVersion:model.availability?.applied?'auto-router-availability-v1':model.goalModel?'auto-router-v1':model.strength?.active?'2026-12-15-sos-v1':'2026-12-13-v1',availability:model.availability?{applied:model.availability.applied,partial:model.availability.partial,baseline:model.availability.baseline,scaleH:model.availability.scaleH,scaleA:model.availability.scaleA,asOf:model.availability.asOf}:null,strength:model.strength||null,goalModel:model.goalModel||'Poisson',goalPolicy:model.goalPolicy||null,goalHP:model.hp,goalAP:model.ap,countPolicies:model.countPolicies||null,params,lambdaH:model.lh,lambdaA:model.la,
         oneXTwo:{'1':model.home,'X':model.draw,'2':model.away},btts:model.btts,
         totals:Object.fromEntries([.5,1.5,2.5,3.5,4.5,5.5].map(k=>[k,model.prob(c=>c.i+c.j>k)])),
         scores:model.cells.slice().sort((x,y)=>y.p-x.p).slice(0,20).map(c=>[c.i+':'+c.j,c.p]),
@@ -61,7 +87,7 @@ function archiveSnapshot(d,model,halves,at,kind,params){
     return Number.isFinite(o.lambdaH)&&Number.isFinite(o.lambdaA)?o:null;
 }
 async function archiveSaveDetailed(d,model,halves){
-    const league=$('espnLeague').value;
+    const league=d.fixture.leagueId||$('espnLeague').value;
     const p=archiveSnapshot(d,model,halves,d.generatedAt,'detailed',
         Object.fromEntries(['nh','na','vh','va','half','shrink','xw'].map(k=>[k,$(k).value])));
     await archiveMerge({fixture:d.fixture,leagueId:league},p,'detailed');
@@ -84,7 +110,7 @@ function archiveActualProbability(p,f){
     return (x[f.score[0]]??0)*(y[f.score[1]]??0);
 }
 function archiveResult(s){return s[0]>s[1]?'1':s[0]<s[1]?'2':'X';}
-function archivePreferred(r){return r.detailed||r.basic||null;}
+function archivePreferred(r){return [r.basic,r.detailed].filter(p=>archiveEligible(p,r.fixture,r.leagueId)).sort((a,b)=>a.at-b.at)[0]||null;}
 function archiveDetails(key){
     archiveSelected=key;
     const r=archiveRecords.find(x=>x.key===key),el=$('archiveDetail');
@@ -95,7 +121,7 @@ function archiveDetails(key){
     if(!archivePreferred(r))html+='<p class="muted">Brak zapisanej prognozy sprzed rozpoczęcia. Nie rekonstruujemy jej po fakcie.</p>';
     html+='</div>';
     for(const [kind,p] of [['detailed',r.detailed],['basic',r.basic]]){
-        if(!p)continue;
+        if(!archiveEligible(p,f,r.leagueId))continue;
         const actual=f.score?archiveActualProbability(p,f):null;
         const result=f.score?archiveResult(f.score):null, htft=f.score&&f.ht?archiveResult(f.ht)+'/'+result:null;
         html+='<div class="card"><h3>'+(kind==='detailed'?'Prognoza szczegółowa — zapisana po analizie':'Prognoza automatyczna — model bramkowy')+'</h3><p class="muted">Zapis: '+esc(new Date(p.at*1000).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}))+' • '+esc(p.nH)+' / '+esc(p.nA)+' meczów. '+(kind==='basic'?'Bez xG i szczegółowych statystyk.':'Ustawienia z chwili analizy.')+'</p>';
@@ -142,10 +168,10 @@ async function archiveRender(){
 async function archiveSync(days){
     if(archiveBusy)return;
     archiveBusy=true;$('archiveSync').disabled=true;
-    let done=0,errors=[],total=days.length*Object.keys(espnLeagues).length;
+    const leagues=$('archiveLeague').value==='all'?Object.keys(espnLeagues):[$('archiveLeague').value];
+    let done=0,errors=[],total=days.length*leagues.length;
     try{
         for(const day of days){
-            const leagues=Object.keys(espnLeagues);
             for(let i=0;i<leagues.length;i+=1){
                 await Promise.all(leagues.slice(i,i+1).map(async league=>{
                     try{

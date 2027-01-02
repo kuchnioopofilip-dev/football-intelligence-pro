@@ -194,9 +194,8 @@ function scanEntries(markets,d,m,rank=null){
     }
     return out;
 }
-function scanAddMatch(c,d,league){
-    if(!scanUpcoming(d.fixture))return 0;
-    const model=scanModel(d);if(!model)return 0;
+function scanAddMatch(c,d,league,model=scanModel(d)){
+    if(!scanUpcoming(d.fixture)||!model)return 0;
     const entries=scanEntries(c.markets,d,model,c.rank).filter(r=>!c.rank||c.rank.bestScore||c.rank.allScores||r.event===c.rank.event);
     for(const [k,name] of c.markets)if(Object.hasOwn(scannerExtraCounts,k)||scannerHalfMarkets.has(k)){
         const v=scanCoverage[k]||(scanCoverage[k]={matches:0,available:0,name});v.matches++;
@@ -352,6 +351,8 @@ async function scanRun(){
                 const res=await callApi(Object.hasOwn(scannerBackupLeagues,league)?'football/scanner-day':'archive/day',{date:c.date,league,predict:detailed?'0':'1'});
                 if(token!==scanToken)break;
                 if(res.warning)scanErrors.push(scanLeagues[league]+': '+res.warning);
+                // Save the calendar independently of ranking/odds/percentage filters.
+                for(const item of res.matches||[])try{await archiveMerge({fixture:item.fixture,leagueId:league});}catch(e){console.warn('Archiwum:',e.message);}
                 const fixtures=(res.matches||[]).filter(x=>scanUpcoming(x.fixture));
                 scanScheduled+=fixtures.length;
                 for(let i=0;i<fixtures.length;i++){
@@ -362,12 +363,25 @@ async function scanRun(){
                     try{
                         const d=await scanLoadMatch(c,item,league,detailed);
                         if(token!==scanToken)break;
-                        if(!d||!scanUpcoming(d.fixture)){scanMissing++;continue;}
+                        if(!d||!scanUpcoming(d.fixture)){
+                            scanMissing++;
+                            try{await archiveMark(archiveKey(league,f.id),{analysisIssue:d?'Spotkanie rozpoczęło się w trakcie skanowania.':'Brak wystarczającej historii do modelu.'});}catch(e){}
+                            continue;
+                        }
+                        let model=null;try{model=scanModel(d);}catch(e){console.warn('Model:',e.message);}
+                        // Capture exactly the same pre-match model used by the scanner,
+                        // even if the user's selected probability filter hides every row.
+                        try{
+                            const kind=detailed&&!Object.hasOwn(scannerBackupLeagues,league)?'detailed':'basic';
+                            let halves=null;if(model)try{halves=renderHalves(d,model,8,false);}catch(e){}
+                            const p=model?archiveSnapshot(d,model,halves,d.generatedAt||res.generatedAt||Date.now()/1000,kind,{source:'scanner',lastMatches:10,venue:'all',halfLife:8,shrink:3,xgWeight:0}):null;
+                            await archiveMerge({fixture:d.fixture,leagueId:league,analysisIssue:p?'':'Brak pełnych danych modelu przed meczem.'},p,kind);
+                        }catch(e){console.warn('Archiwum:',e.message);}
                         let added=0;
-                        if(c.markets.some(x=>!x[0].startsWith('player:')))added+=scanAddMatch(c,d,league);
+                        if(c.markets.some(x=>!x[0].startsWith('player:')))added+=scanAddMatch(c,d,league,model);
                         if(!Object.hasOwn(scannerBackupLeagues,league)&&c.markets.some(x=>x[0].startsWith('player:')))added+=scanAddPlayers(c,d,league);
                         if(!added)scanMissing++;
-                    }catch(e){scanMissing++;scanErrors.push(f.home+' – '+f.away+': '+e.message);}
+                    }catch(e){scanMissing++;scanErrors.push(f.home+' – '+f.away+': '+e.message);try{await archiveMark(archiveKey(league,f.id),{analysisIssue:'Analiza nieukończona: '+e.message});}catch(err){}}
                     scanRender();
                     await new Promise(resolve=>setTimeout(resolve,25));
                 }

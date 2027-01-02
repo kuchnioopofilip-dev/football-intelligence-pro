@@ -1066,7 +1066,10 @@ async function loadFixtures(){
     try{
         apiFixtures=await callApi('fixtures',{date:$('apiDate').value,league:$('espnLeague').value});
         $('apiFixture').replaceChildren(new Option(apiFixtures.length?'Wybierz mecz…':'Brak meczów tego dnia',''));
-        for(const f of apiFixtures)$('apiFixture').add(new Option(f.time+' | '+f.home+' – '+f.away,String(f.id)));
+        for(const f of apiFixtures){
+            $('apiFixture').add(new Option(f.time+' | '+f.home+' – '+f.away,String(f.id)));
+            if(typeof archiveMerge==='function')try{await archiveMerge({fixture:f,leagueId:f.leagueId||$('espnLeague').value});}catch(e){console.warn('Archiwum:',e.message);}
+        }
         $('apiStatus').textContent=apiFixtures.length?'Pobrano '+apiFixtures.length+' meczów.':'ESPN nie zwrócił meczów dla tej ligi i daty. Wybierz inny dzień lub ligę.';
     }catch(e){$('apiFixture').replaceChildren(new Option('Nie udało się pobrać meczów',''));$('apiStatus').textContent=e.message;}
     finally{busy(false);}

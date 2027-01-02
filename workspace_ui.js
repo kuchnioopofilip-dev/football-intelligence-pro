@@ -35,25 +35,31 @@ function fiRankActions(c,prefix,current){
   rail('simulation',[['analysis','Analiza meczu'],['advanced','Szczegóły PRO'],['models','Modele'],['simulation','Monte Carlo']],'Modele analityczne');
   const more=$('advanced')?.querySelector('.fi-context-rail');if(more)for(const [id,label] of [['models','Modele'],['simulation','Monte Carlo']]){const b=document.createElement('button');b.type='button';b.dataset.fiGo=id;b.textContent=label;more.append(b);}
   const hoops=[['nbaCoupons','Statystyki i Value'],['nba','Analiza meczu / NBA']];for(const [id] of hoops)rail(id,hoops,'Analiza koszykówki');
-  const reports=[['couponTracker','Raport typów'],['archive','Archiwum piłkarskie'],['backtest','Ocena prognoz']];
+  const reports=[['backtest','Prognozy meczów'],['couponTracker','Raport typów'],['archive','Archiwum piłkarskie']];
   for(const [id] of reports)rail(id,reports,'Raport i archiwum');
-  // Report date follows you when switching to the archived football model. Historical forecasts are not recreated.
-  for(const id of ['archive','backtest'])nav.querySelector('[data-tab="'+id+'"]')?.addEventListener('click',()=>{
-   const date=$('ctPeriod')?.value==='all'?'':$('ctDate')?.value;if(!date)return;
-   if(id==='archive'){if($('archiveDate').value!==date){$('archiveDate').value=date;$('archiveDate').dispatchEvent(new Event('change'));}}
-   else{$('btFrom').value=date;$('btTo').value=date;$('btRefresh').click();}
+  // Preserve the selected date when moving directly between reports.
+  document.addEventListener('click',e=>{
+   const target=e.target.closest('.fi-context-rail [data-fi-go]');
+   if(!target)return;
+   const source=target.closest('section')?.id,dest=target.dataset.fiGo;
+   if(!reports.some(([id])=>id===source)||!reports.some(([id])=>id===dest)||source===dest)return;
+   const all=source==='couponTracker'?$('ctPeriod').value==='all':source==='backtest'?$('btPeriod').value==='all':false;
+   const date=source==='couponTracker'?$('ctDate').value:source==='backtest'?$('btDay').value:$('archiveDate').value;
+   if(dest==='backtest'){$('btPeriod').value=all?'all':'day';$('btDay').value=date;btChange();}
+   if(dest==='couponTracker'){$('ctPeriod').value=all?'all':'day';$('ctDate').value=date;$('ctDate').disabled=all;window.fiRenderReport?.();}
+   if(dest==='archive'&&!all){$('archiveDate').value=date;archiveRender().catch(e=>console.warn(e));}
   });
   // Bottom navigation: the five most useful actions.
   if(dock){
-   const defs=[['dashboard','⌂','Start'],['scanner','⌕','Skaner'],['couponTracker','▥','Wyniki'],['journal','▧','Dziennik']];
+   const defs=[['dashboard','⌂','Start'],['scanner','⌕','Skaner'],['backtest','▥','Wyniki'],['journal','▧','Dziennik']];
    const buttons=[...dock.querySelectorAll('button[data-fi-go]')];
    for(let i=0;i<Math.min(buttons.length,defs.length);i++){const [key,icon,label]=defs[i],b=buttons[i];b.dataset.fiGo=key;b.removeAttribute('aria-current');b.replaceChildren();const glyph=document.createElement('span');glyph.className='dock-icon';glyph.setAttribute('aria-hidden','true');glyph.textContent=icon;b.append(glyph,label);}
-   const refresh=()=>{const tab=document.body.dataset.view,key=['archive','backtest','couponTracker'].includes(tab)?'couponTracker':defs.some(x=>x[0]===tab)?tab:'menu';for(const b of dock.querySelectorAll('button')){const active=(b.dataset.fiGo||'menu')===key;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}};
+   const refresh=()=>{const tab=document.body.dataset.view,key=['archive','backtest','couponTracker'].includes(tab)?'backtest':defs.some(x=>x[0]===tab)?tab:'menu';for(const b of dock.querySelectorAll('button')){const active=(b.dataset.fiGo||'menu')===key;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}};
    nav.addEventListener('click',refresh);refresh();
   }
   // Home: four disciplines first, plus report and favorite shortcuts.
   const quick=$('ctHomeQuick');if(quick){
-   const mapping={footballCoupons:['⚽','Piłka nożna','Statystyki · Value'],nbaCoupons:['🏀','Koszykówka','NBA · Euroliga · EuroCup'],hockeyCoupons:['🏒','Hokej','Ligi · statystyki'],tennisCoupons:['🎾','Tenis','ATP · WTA · turnieje'],couponTracker:['▥','Raport dnia','Trafione i nietrafione'],scanner:['⌕','Skaner meczów','Analiza wielu spotkań'],favorites:['☆','Ulubione','Zapisane ligi i zawodnicy']};
+   const mapping={footballCoupons:['⚽','Piłka nożna','Statystyki · Value'],nbaCoupons:['🏀','Koszykówka','NBA · Euroliga · EuroCup'],hockeyCoupons:['🏒','Hokej','Ligi · statystyki'],tennisCoupons:['🎾','Tenis','ATP · WTA · turnieje'],couponTracker:['▥','Raport typów','Trafione i nietrafione'],backtest:['▥','Wyniki meczów','Prognozy piłkarskie'],scanner:['⌕','Skaner meczów','Analiza wielu spotkań'],favorites:['☆','Ulubione','Zapisane ligi i zawodnicy']};
    const existing=new Map([...quick.querySelectorAll('button[data-fi-go]')].map(b=>[b.dataset.fiGo,b]));
    for(const key of Object.keys(mapping)){
     const b=existing.get(key)||document.createElement('button');b.type='button';b.dataset.fiGo=key;
